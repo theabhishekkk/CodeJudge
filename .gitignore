@@ -8,6 +8,9 @@ node_modules/
 dist/
 coverage/
 backend/test.db
+backend/celerybeat-schedule
+backend/celerybeat-schedule-shm
+backend/celerybeat-schedule-wal
 
 *.tsbuildinfo
 .venv/
