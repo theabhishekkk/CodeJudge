@@ -32,6 +32,18 @@ def _read_text(path: Path, *, limit: int | None = None) -> str:
     return content.decode("utf-8", errors="replace")
 
 
+def _read_stderr(output_dir: Path, metadata: dict[str, Any]) -> str:
+    stderr = _read_text(output_dir / "stderr.txt", limit=4096)
+    if stderr:
+        return stderr
+    metadata_stderr = metadata.get("stderr")
+    if not isinstance(metadata_stderr, str):
+        return ""
+    return metadata_stderr.encode("utf-8", errors="replace")[:4096].decode(
+        "utf-8", errors="replace"
+    )
+
+
 def run_sandbox_command(
     language: str,
     code_path: str,
@@ -162,7 +174,7 @@ def run_sandbox_command(
                     "missing_meta": not bool(metadata),
                     "compile_error": bool(metadata.get("compile_error", False)),
                     "actual_output": _read_text(output_dir / "output.txt", limit=10_485_760),
-                    "stderr": _read_text(output_dir / "stderr.txt", limit=4096),
+                    "stderr": _read_stderr(output_dir, metadata),
                     "wall_ms": int(metadata.get("wall_ms", 0)),
                     "cpu_ms": int(metadata.get("cpu_ms", 0)),
                     "memory_kb": int(metadata.get("memory_kb", 0)),

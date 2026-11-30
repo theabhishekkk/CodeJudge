@@ -39,6 +39,20 @@ The optional Compose worker profile mounts `/var/run/docker.sock`, which grants 
 
 Scale workers as required, but do not scale Beat. On a host-based development setup, `make worker` embeds Beat for convenience; use a separate Beat process in production.
 
+## Production app Compose file
+
+`docker-compose.prod.yml` starts only the API and static Nginx frontend. It assumes PostgreSQL, RabbitMQ, Redis, and workers are managed separately. Set their connection URLs and production credentials in a private `.env`; set `VITE_API_URL` to the browser-reachable API URL before building because Vite embeds it in the frontend bundle:
+
+```dotenv
+VITE_API_URL=https://api.example.com/api
+```
+
+```bash
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+The frontend container listens on port 80 (published as host port 5173). Place both services behind a TLS reverse proxy, set `CORS_ALLOW_ORIGINS` to the frontend origin, and do not expose internal database, broker, or Redis ports publicly. The production file does not run workers or mount the Docker socket. Build all six sandbox images on each trusted worker host and provide its database/broker/Redis URLs, a host-local `SANDBOX_WORKDIR`, and worker settings through its private environment. Run exactly one Beat scheduler across the deployment.
+
 ## Upgrade existing deployments
 
 The batch migration is additive and advances Alembic to `20261101_0002`. Back up PostgreSQL first. Pause API publishing and workers during the broker queue change:
@@ -83,7 +97,7 @@ Set `SANDBOX_RUNTIME` only when the configured Docker runtime is installed and a
 ## Operating checks
 
 - Confirm all workers consume the `codejudge` queue and Beat is running exactly once.
-- Confirm each worker host can access Docker and has both `codejudge-py:1` and `codejudge-cpp:1`.
+- Confirm each worker host can access Docker and has all six sandbox images (`codejudge-py:1`, `codejudge-cpp:1`, `codejudge-js:1`, `codejudge-java:1`, `codejudge-go:1`, and `codejudge-rust:1`).
 - Monitor queue depth, pending/running submissions, Redis lease availability, database connection usage, and Docker capacity.
 - Use `make test` for the default unit/API suite, `make test-docker` for real sandbox and worker-recovery tests, and `make lint` before deployment.
 
@@ -94,3 +108,7 @@ Set `SANDBOX_RUNTIME` only when the configured Docker runtime is installed and a
 - CloudAMQP or another managed RabbitMQ service.
 - A managed Redis service reachable by API, workers, and Beat.
 - GitHub Actions for CI/CD.
+
+## GitHub Actions
+
+Every push and pull request runs backend Ruff checks and tests, then frontend tests and a production build. The optional SSH deployment runs only for `main` when the repository variable `DEPLOY_ENABLED` is set to `true`; configure the `DEPLOY_HOST`, `DEPLOY_USER`, and `DEPLOY_SSH_KEY` repository secrets as well. The remote host must have the repository checked out at `/opt/codejudge`, a private `.env`, and Docker Compose available. This workflow deploys the default Compose stack, applies migrations, and runs the idempotent seed script. For a deployment using `docker-compose.prod.yml` and externally managed services, adapt the workflow commands to select that Compose file and preserve the separate worker/Beat deployment.

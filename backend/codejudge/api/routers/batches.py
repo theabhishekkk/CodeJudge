@@ -196,25 +196,8 @@ def _create_batch(
             headers={"Retry-After": str(retry_after)},
         )
 
-    active_count = (
-        db.query(func.count(Submission.id))
-        .filter(
-            Submission.user_id == user.id,
-            Submission.status.in_((SubmissionStatus.PENDING.value, SubmissionStatus.RUNNING.value)),
-        )
-        .scalar()
-        or 0
-    )
+    user_id = user.id
     expanded_count = len(normalized) * payload.repeats
-    if active_count + expanded_count > settings.MAX_ACTIVE_SUBMISSIONS_PER_USER:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=(
-                "Active submission limit reached "
-                f"({settings.MAX_ACTIVE_SUBMISSIONS_PER_USER}); wait for existing submissions to finish"
-            ),
-            headers={"Retry-After": "60"},
-        )
 
     now = datetime.now(timezone.utc)
     batch_id = str(uuid.uuid4())
@@ -226,7 +209,7 @@ def _create_batch(
             rows.append(
                 {
                     "id": submission_ids[task_index],
-                    "user_id": user.id,
+                    "user_id": user_id,
                     "problem_id": item["problem_id"],
                     "batch_id": batch_id,
                     "language_id": item["language_id"],
@@ -244,10 +227,43 @@ def _create_batch(
     db.rollback()
     try:
         with db.begin():
+            locked_user = (
+                db.query(User)
+                .filter(User.id == user_id)
+                .with_for_update()
+                .first()
+            )
+            if locked_user is None:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Authenticated user no longer exists",
+                )
+
+            active_count = (
+                db.query(func.count(Submission.id))
+                .filter(
+                    Submission.user_id == user_id,
+                    Submission.status.in_(
+                        (SubmissionStatus.PENDING.value, SubmissionStatus.RUNNING.value)
+                    ),
+                )
+                .scalar()
+                or 0
+            )
+            if active_count + expanded_count > settings.MAX_ACTIVE_SUBMISSIONS_PER_USER:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail=(
+                        "Active submission limit reached "
+                        f"({settings.MAX_ACTIVE_SUBMISSIONS_PER_USER}); wait for existing submissions to finish"
+                    ),
+                    headers={"Retry-After": "60"},
+                )
+
             db.add(
                 Batch(
                     id=batch_id,
-                    user_id=user.id,
+                    user_id=user_id,
                     name=payload.name,
                     model_name=payload.model_name,
                     total=expanded_count,

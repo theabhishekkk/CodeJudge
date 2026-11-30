@@ -79,7 +79,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/DEPLOYMENT.md](docs/D
 
    `.env` is private local configuration and must not be committed. Values in `.env.example` are development defaults, not production credentials.
 
-2. Build the Python and C++ sandbox images. The images run only inside Docker; the API does not execute submitted code:
+2. Build all six supported language sandbox images. They run only inside Docker; the API does not execute submitted code:
 
    ```bash
    make images
@@ -167,6 +167,8 @@ With the Compose stack running:
    ```
 
 The model download can be several gigabytes and local inference speed depends on available CPU/GPU memory. To disable the feature, set `AI_ENABLED=false` and recreate the API container. The API accepts only local service URLs (`localhost`, loopback, `ollama`, or `host.docker.internal`), has bounded prompt sizes/timeouts, and limits coach requests per user. Do not enable this feature if the configured Ollama service is not trusted.
+
+The authenticated AI endpoints are `GET /api/ai/status` and `POST /api/ai/coach`. The coach request accepts `problem_id`, `mode` (`hint`, `explain`, or `review`), `language_id`, optional `source_code` (up to 64 KiB), and optional `question` (up to 1,500 characters). It returns the model response as plain text; it does not run code or return tests.
 
 ### Batch creation and monitoring
 
@@ -336,7 +338,7 @@ curl -sS -X POST "http://localhost:8000/api/batches/$BATCH_ID/rerun-failed" \
 
 ## Seed data and research scripts
 
-`make seed` creates the admin account using `ADMIN_EMAIL` and `ADMIN_PASSWORD` if it does not exist, then seeds 16 problems with public sample and hidden test cases. Set these variables in `.env` before seeding if you need different credentials. Seed is safe to rerun: existing users, problems, and test cases are retained.
+`make seed` creates the admin account using `ADMIN_EMAIL` and `ADMIN_PASSWORD` if it does not exist, then seeds 43 problems with public samples and hidden test cases. Set these variables in `.env` before seeding if you need different credentials. Seed is safe to rerun: existing users, problems, and test cases are retained; missing problems and test cases are added.
 
 The scripts under `scripts/` authenticate, submit batch workloads, poll them to completion, export result CSV, and calculate per-model metrics. Set credentials in the environment rather than passing them on a shared command line:
 
@@ -446,6 +448,26 @@ make seed
 
 For production, keep the API/frontend separate from trusted worker hosts. Workers need PostgreSQL, RabbitMQ, Redis, and Docker access; do not pass API JWT or admin credentials to worker containers. Run exactly one Celery Beat service per deployment so the recovery sweeper does not run redundantly.
 
+The default Compose stack binds PostgreSQL, RabbitMQ, RabbitMQ management, and Redis to loopback only; containers continue to communicate over the internal Compose network. Do not expose these infrastructure ports publicly.
+
+### Production app Compose file
+
+`docker-compose.prod.yml` runs only the API and static Nginx frontend. It expects PostgreSQL, RabbitMQ, Redis, and trusted grading workers to be provided separately. Configure `.env` with their reachable URLs and production secrets, and set `VITE_API_URL` to the browser-reachable API URL before building:
+
+```dotenv
+VITE_API_URL=https://api.example.com/api
+```
+
+Then start the app-facing services:
+
+```bash
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+The frontend URL is a build argument baked into the static bundle; setting it only as a runtime container variable has no effect. The frontend container listens on port 80 and is published on host port 5173. Put both services behind a TLS reverse proxy and set `CORS_ALLOW_ORIGINS` to the exact frontend origin. This production file intentionally does not mount the Docker socket or start a worker.
+
+On each separate trusted worker host, build all six sandbox images and install the backend package. Provide the same database, broker, and Redis URLs plus worker-specific settings through its private environment, then run one or more Celery workers and exactly one Beat scheduler for the deployment. Ensure `SANDBOX_WORKDIR` is shared with the local Docker daemon and use a unique `WORKER_HOST_ID` per physical worker host.
+
 ### Before exposing a deployment publicly
 
 - Replace every development credential with a unique, randomly generated secret; keep secrets in the host's secret manager or a private environment file.
@@ -473,6 +495,8 @@ docker compose --profile worker up -d --build worker beat
 The queue deletion is only needed when upgrading an existing queue that was declared without priority support. The new queue declaration uses `x-max-priority=10`; interactive submissions have priority 5 and batch submissions priority 1. Do not delete the queue for normal restarts or on a fresh install. The additive batch migration advances to `20261101_0002`.
 
 The easiest way to check service state is `docker compose ps`; API and frontend health checks should be healthy. Confirm the API responds at `/api/health`, the worker consumes the `codejudge` queue, and Beat is running once. For full deployment guidance and capacity trade-offs, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+GitHub Actions runs backend lint/tests and frontend tests/builds on pushes and pull requests. Optional SSH deployment from `main` requires the repository variable `DEPLOY_ENABLED=true` and the `DEPLOY_HOST`, `DEPLOY_USER`, and `DEPLOY_SSH_KEY` secrets; see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) before enabling it.
 
 ## Windows & WSL2 Troubleshooting
 

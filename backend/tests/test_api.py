@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import json
 
 from pytest import MonkeyPatch
 from sqlalchemy.orm import Session
@@ -200,3 +201,38 @@ def test_local_ai_coach_sends_only_public_problem_data(
         },
     )
     assert unsafe_url_response.status_code == 503
+
+
+def test_submission_rejects_invalid_utf8_source() -> None:
+    with Session(engine) as db:
+        problem = Problem(
+            title="Invalid UTF-8 source check",
+            statement="Submit a source file.",
+            time_limit_ms=1000,
+            memory_limit_mb=128,
+        )
+        db.add(problem)
+        db.commit()
+        problem_id = problem.id
+
+    registration = client.post(
+        "/api/auth/register",
+        json={"email": "invalid-utf8@example.com", "password": "secret123"},
+    )
+    headers = {"Authorization": f"Bearer {registration.json()['access_token']}"}
+    request_client = TestClient(app)
+    payload = json.dumps(
+        {
+            "problem_id": problem_id,
+            "language_id": "python3",
+            "source_code": "\ud800",
+        }
+    ).encode("utf-8")
+    response = request_client.post(
+        "/api/submissions",
+        headers={**headers, "Content-Type": "application/json"},
+        content=payload,
+    )
+
+    assert response.status_code == 422
+    assert "input" not in response.json()["detail"][0]
