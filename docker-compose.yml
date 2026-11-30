@@ -129,3 +129,14 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+
+  ollama:
+    profiles: ["ai"]
+    image: ollama/ollama:latest
+    volumes:
+      - ollama_data:/root/.ollama
+    expose:
+      - "11434"
+
+volumes:
+  ollama_data:

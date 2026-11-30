@@ -159,6 +159,13 @@ button { color: inherit; }
 .editor-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 62px; padding: 11px 14px; border-top: 1px solid var(--border); }
 .editor-footer .button { flex: 0 0 auto; }
 .editor-footer .inline-error { max-width: 65%; }
+.ai-coach { display: grid; gap: 16px; margin-top: 18px; padding: 21px; }
+.ai-coach .card-heading h2 { margin: 0; color: #fafafa; font: 700 21px Manrope, sans-serif; letter-spacing: -.5px; }
+.ai-coach .card-heading .muted-copy { max-width: 760px; margin: 7px 0 0; }
+.ai-coach-controls { display: grid; grid-template-columns: minmax(180px, .35fr) minmax(0, 1fr) auto; align-items: end; gap: 12px; }
+.ai-coach-controls textarea { min-height: 42px; max-height: 150px; resize: vertical; }
+.ai-coach-controls .button { min-height: 42px; }
+.ai-coach-answer { margin: 0; padding: 14px; overflow: auto; color: #d4d4d8; border: 1px solid var(--border); border-radius: 8px; background: #0c0c0e; font: 12px/1.7 'DM Sans', sans-serif; white-space: pre-wrap; }
 
 .detail-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
 .detail-heading h1 { margin: 0; color: #fafafa; font: 800 clamp(24px, 4vw, 34px) Manrope, sans-serif; letter-spacing: -1px; }
@@ -336,6 +343,8 @@ tbody tr:hover { background: rgb(255 255 255 / 2%); }
   .metric-card strong { font-size: 16px; }
   .detail-heading { align-items: flex-start; }
   .detail-heading > .badge { margin-top: 8px; }
+  .ai-coach-controls { grid-template-columns: 1fr; }
+  .ai-coach-controls .button { width: 100%; }
   .sample-columns { grid-template-columns: 1fr; }
   .editor-body { min-height: 300px; }
   .code-editor { min-height: 300px; }

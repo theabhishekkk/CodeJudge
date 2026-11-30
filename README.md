@@ -48,6 +48,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/DEPLOYMENT.md](docs/D
 
 - [Quickstart](#quickstart-docker-desktop-or-docker-engine)
 - [Using the application](#using-the-application)
+- [Optional local AI coach](#optional-local-ai-coach)
 - [Batch input formats](#batch-input-formats)
 - [API examples](#api-examples)
 - [Batch API reference](#batch-api-reference)
@@ -90,7 +91,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/DEPLOYMENT.md](docs/D
    make up
    ```
 
-4. Apply database migrations and seed the configured admin account plus 16 sample problems (including A+B):
+4. Apply database migrations and seed the configured admin account plus 43 sample problems (including A+B):
 
    ```bash
    make migrate
@@ -150,12 +151,29 @@ Vite listens on <http://localhost:5173> and uses `VITE_API_URL`, defaulting to `
 
 The frontend stores the JWT access token in local storage and attaches it to authenticated API calls. Unauthorized responses sign the user out; API/network and rate-limit errors appear as notices.
 
+### Optional local AI coach
+
+The problem page includes an optional coach for hints, approach explanations, and code review. It is disabled by default and uses only a locally hosted Ollama service; CodeJudge does not send source code or questions to a hosted AI provider. When enabled, the current solution and optional question are sent to the configured local Ollama instance. Problem statements and public examples may be included in the prompt; hidden tests and expected answers are never queried or sent. The coach reasons about code but does not execute it.
+
+With the Compose stack running:
+
+1. Set `AI_ENABLED=true` in `.env`.
+2. Start the optional Ollama service and download the configured model:
+
+   ```bash
+   docker compose --profile ai up -d ollama
+   docker compose exec ollama ollama pull qwen2.5-coder:3b
+   docker compose up -d api
+   ```
+
+The model download can be several gigabytes and local inference speed depends on available CPU/GPU memory. To disable the feature, set `AI_ENABLED=false` and recreate the API container. The API accepts only local service URLs (`localhost`, loopback, `ollama`, or `host.docker.internal`), has bounded prompt sizes/timeouts, and limits coach requests per user. Do not enable this feature if the configured Ollama service is not trusted.
+
 ### Batch creation and monitoring
 
 The batch page (`/batch`) provides three input modes:
 
 1. **Source files:** drop or select `.py`, `.cpp`, `.cc`, `.js`, `.java`, `.go`, or `.rs` files. Choose one problem for the selected files; file extensions determine the language, and filenames are used as sample IDs.
-2. **Upload data:** upload a `.jsonl`, `.json`, or `.csv` file. A template CSV can be downloaded from this page.
+2. **Upload data:** upload a `.jsonl`, `.json`, or `.csv` file. Download the six-language A+B CSV template for working sample submissions, or download the separate problem catalog with IDs, public statements, limits, and supported language IDs. The catalog intentionally contains no hidden tests.
 3. **Paste JSONL:** enter one submission object per line.
 
 The page validates inputs locally, lists row/line errors, shows a preview, and displays the total number of submissions after repeats. Optional batch and model names are available. The **Load demo batch** button creates 120 samples for the seeded A+B problem. On the live page, view progress and ETA, verdict distribution, timing/memory metrics, filter and sort submissions, export CSV, cancel pending work, re-run failed items, or copy a link. Demo batches additionally show expected-versus-actual verdict checks.
@@ -359,6 +377,11 @@ Copy `.env.example` to `.env` for local Compose runs. Keep `.env` private and ne
 | `MAX_ACTIVE_SUBMISSIONS_PER_USER` | `1000` | Maximum pending plus running submissions for each user |
 | `BATCH_REQUEST_MAX_BYTES` | `20971520` | Maximum HTTP batch-create request body (20 MiB) |
 | `BATCH_STALE_PENDING_SECONDS` | `120` | Minimum pending age before the periodic recovery sweep republishes a task |
+| `AI_ENABLED` | `false` | Enable the optional local Ollama coach |
+| `AI_OLLAMA_URL` | `http://ollama:11434` | Local Ollama base URL; non-local hosts are rejected |
+| `AI_OLLAMA_MODEL` | `qwen2.5-coder:3b` | Model tag already pulled into the Ollama service |
+| `AI_TIMEOUT_SECONDS` | `45` | Local inference timeout, from 5 to 120 seconds |
+| `AI_RATE_LIMIT_PER_MINUTE` | `10` | Maximum local coach requests per user per minute |
 | `WORKER_CONCURRENCY` | CPU count, capped at `4` | Celery task concurrency on each worker instance |
 | `WORKER_POOL` | `threads` for Compose/Make | Celery pool selected by the worker command; threads are recommended for Windows |
 | `MAX_PARALLEL_CONTAINERS` | 2 x CPU count | Concurrent sandbox cap shared by workers with the same host ID |

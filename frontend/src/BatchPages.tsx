@@ -10,6 +10,7 @@ import {
 } from './api';
 import { useNotice } from './notice';
 import { LANGUAGE_FILE_ACCEPT, LANGUAGES } from './languages';
+import { createBatchTemplate, createProblemCatalog } from './catalogDownloads';
 import {
   createDemoBatch,
   expectedDemoVerdict,
@@ -91,6 +92,7 @@ export function BatchCreatePage() {
 
   const expandedCount = items.length * repeats;
   const overLimit = expandedCount > BATCH_MAX_ITEMS;
+  const templateProblem = problems.find((problem) => problem.title === 'A+B');
   const canSubmit = items.length > 0
     && errors.length === 0
     && !overLimit
@@ -275,13 +277,27 @@ export function BatchCreatePage() {
               <span>CSV, JSONL (one object per line), and JSON arrays or an object with an items array are supported.</span>
               <button
                 className="text-button"
-                onClick={() => downloadTextFile(
+                disabled={!templateProblem}
+                onClick={() => templateProblem && downloadTextFile(
                   'codejudge-batch-template.csv',
-                  'problem_id,language_id,source_code,sample_id\n1,python3,"print(sum(map(int, input().split())))",example-1\n',
+                  createBatchTemplate(templateProblem.id),
                 )}
               >
-                Download template
+                Download six-language A+B template
               </button>
+              <span>Includes working example submissions for each of the six supported languages.</span>
+              <button
+                className="text-button"
+                disabled={!problems.length}
+                onClick={() => downloadTextFile(
+                  'codejudge-problem-catalog.csv',
+                  createProblemCatalog(problems),
+                )}
+              >
+                Download problem catalog ({problems.length} problems)
+              </button>
+              <span>Catalog includes public statements, problem IDs, limits, and supported languages—never hidden tests.</span>
+              {problemError && <p className="inline-error" role="alert">{problemError}</p>}
             </div>
             <label className="field">
               <span>Upload .jsonl, .json, or .csv</span>

@@ -20,6 +20,17 @@ export interface Problem {
   sample_tests: SampleTest[];
 }
 
+export interface AICoachStatus {
+  enabled: boolean;
+  provider: string;
+  model: string;
+}
+
+export interface AICoachResponse {
+  answer: string;
+  model: string;
+}
+
 export interface TestResult {
   ordinal: number;
   verdict: string;
@@ -250,6 +261,14 @@ export const api = {
     request<AuthResponse>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
   getProblems: () => request<Problem[]>('/problems'),
   getProblem: (id: string) => request<Problem>(`/problems/${encodeURIComponent(id)}`),
+  getAICoachStatus: () => request<AICoachStatus>('/ai/status'),
+  askAICoach: (payload: {
+    problem_id: number;
+    mode: 'hint' | 'explain' | 'review';
+    language_id: LanguageId;
+    source_code: string;
+    question: string;
+  }) => request<AICoachResponse>('/ai/coach', { method: 'POST', body: JSON.stringify(payload) }),
   createSubmission: (payload: { problem_id: number; language_id: string; source_code: string }) =>
     request<{ id: string; status: string }>('/submissions', { method: 'POST', body: JSON.stringify(payload) }),
   getSubmission: (id: string) => request<Submission>(`/submissions/${encodeURIComponent(id)}`),

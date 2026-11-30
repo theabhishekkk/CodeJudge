@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from codejudge.api.middleware import BatchRequestSizeLimitMiddleware
-from codejudge.api.routers import auth, batches, health, problems, stats, submissions
+from codejudge.api.routers import ai, auth, batches, health, problems, stats, submissions
 from codejudge.core.config import get_settings
 
 settings = get_settings()
@@ -25,6 +25,7 @@ app.add_middleware(
 
 app.include_router(health.router, prefix="/api")
 app.include_router(auth.router, prefix="/api")
+app.include_router(ai.router, prefix="/api")
 app.include_router(problems.router, prefix="/api")
 app.include_router(batches.router, prefix="/api")
 app.include_router(submissions.router, prefix="/api")
