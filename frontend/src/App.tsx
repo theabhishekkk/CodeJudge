@@ -19,9 +19,7 @@ import {
 import { BatchCreatePage, BatchHistoryPage, BatchLivePage } from './BatchPages';
 import { useAuth } from './auth';
 import { useNotice } from './notice';
-
-const PYTHON_STARTER = `import sys\n\n\ndef solve():\n    data = sys.stdin.read().strip().split()\n    # TODO: implement your solution\n    print(data)\n\n\nif __name__ == "__main__":\n    solve()\n`;
-const CPP_STARTER = `#include <iostream>\nusing namespace std;\n\nint main() {\n    // Read input, solve the problem, and print the answer\n    return 0;\n}\n`;
+import { getLanguage, LANGUAGES, type LanguageId } from './languages';
 
 const VERDICT_GUIDE = [
   { code: 'AC', name: 'Accepted', description: 'Your solution passed every test case.', tone: 'success' },
@@ -185,7 +183,7 @@ function AuthPage({ mode }: { mode: 'login' | 'register' }) {
         <div className="auth-points">
           <span><i /> Fresh sandbox for each test</span>
           <span><i /> Hidden tests stay private</span>
-          <span><i /> Python 3 and C++17</span>
+          <span><i /> Python, C++, JavaScript, Java, Go, and Rust</span>
         </div>
       </div>
       <div className="card auth-card">
@@ -300,8 +298,8 @@ function ProblemPage() {
   const navigate = useNavigate();
   const { showNotice } = useNotice();
   const [problem, setProblem] = useState<Problem | null>(null);
-  const [language, setLanguage] = useState<'python3' | 'cpp17'>('python3');
-  const [source, setSource] = useState(PYTHON_STARTER);
+  const [language, setLanguage] = useState<LanguageId>('python3');
+  const [source, setSource] = useState<string>(getLanguage('python3').starter);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -316,11 +314,11 @@ function ProblemPage() {
       .catch((cause: unknown) => setError(errorMessage(cause)));
   }, [id]);
 
-  function changeLanguage(next: 'python3' | 'cpp17') {
+  function changeLanguage(next: LanguageId) {
     if (id) localStorage.setItem(`codejudge.draft.${id}.${language}`, source);
     setLanguage(next);
     const saved = id ? localStorage.getItem(`codejudge.draft.${id}.${next}`) : null;
-    setSource(saved ?? (next === 'python3' ? PYTHON_STARTER : CPP_STARTER));
+    setSource(saved ?? getLanguage(next).starter);
   }
 
   async function submitSolution() {
@@ -383,9 +381,8 @@ function ProblemPage() {
         <section className="card editor-card" aria-label="Code editor">
           <div className="editor-toolbar">
             <label htmlFor="language" className="sr-only">Programming language</label>
-            <select id="language" value={language} onChange={(event) => changeLanguage(event.target.value as 'python3' | 'cpp17')}>
-              <option value="python3">Python 3</option>
-              <option value="cpp17">C++17</option>
+            <select id="language" value={language} onChange={(event) => changeLanguage(event.target.value as LanguageId)}>
+              {LANGUAGES.map((item) => <option value={item.id} key={item.id}>{item.label}</option>)}
             </select>
             <span className="editor-hint">UTF-8 · {source.split('\n').length} lines</span>
           </div>

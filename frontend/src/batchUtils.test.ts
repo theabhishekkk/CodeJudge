@@ -11,7 +11,7 @@ describe('batch input parsing', () => {
   it('parses JSONL and reports row-specific validation failures', () => {
     const parsed = parseJsonl([
       '{"problem_id":1,"language_id":"python3","source_code":"print(1)"}',
-      '{"problem_id":0,"language_id":"java","source_code":""}',
+      '{"problem_id":0,"language_id":"brainfuck","source_code":""}',
     ].join('\n'));
 
     expect(parsed.items).toHaveLength(1);
@@ -56,7 +56,11 @@ describe('source-file language inference', () => {
     ['answer.py', 'python3'],
     ['folder/Solution.CPP', 'cpp17'],
     ['main.cc', 'cpp17'],
-    ['main.java', null],
+    ['main.js', 'javascript'],
+    ['Main.java', 'java'],
+    ['main.go', 'go'],
+    ['main.rs', 'rust'],
+    ['main.txt', null],
   ])('infers %s', (filename, language) => {
     expect(inferLanguageFromFilename(filename)).toBe(language);
   });

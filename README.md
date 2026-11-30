@@ -9,7 +9,7 @@ CodeJudge is a self-hostable online judge and evaluation harness for AI-generate
 ![React](https://img.shields.io/badge/UI-React-61DAFB?logo=react&logoColor=black)
 ![Docker](https://img.shields.io/badge/Execution-Docker-2496ED?logo=docker&logoColor=white)
 
-**Python 3 · C++17 · AC / WA / RE / TLE / MLE · batch runs · CSV research exports**
+**Python 3 · C++17 · JavaScript · Java · Go · Rust · AC / WA / RE / TLE / MLE · batch runs**
 
 ### Built for safe grading and useful results
 
@@ -90,7 +90,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/DEPLOYMENT.md](docs/D
    make up
    ```
 
-4. Apply database migrations and seed the configured admin account plus six sample problems (including A+B):
+4. Apply database migrations and seed the configured admin account plus 16 sample problems (including A+B):
 
    ```bash
    make migrate
@@ -141,7 +141,7 @@ Vite listens on <http://localhost:5173> and uses `VITE_API_URL`, defaulting to `
 
 1. Register at `/register` or sign in at `/login`.
 2. Choose a challenge from `/problems`, then open a problem such as `/problem/1`.
-3. Select Python 3 or C++17, edit the starter code, and submit.
+3. Select any supported language, edit its starter code, and submit. Every problem can be solved in Python 3, C++17, JavaScript, Java, Go, or Rust.
 4. The submission page polls every second until grading completes. It displays the verdict, wall/CPU time, peak memory, and per-test metrics without revealing hidden inputs or expected outputs.
 5. Review history at `/submissions` and runtime, memory, pass-rate, and verdict statistics at `/dashboard`.
    The dashboard highlights overall pass rate, accepted submissions, runtime and memory summaries, recent submissions, and verdict distribution.
@@ -154,7 +154,7 @@ The frontend stores the JWT access token in local storage and attaches it to aut
 
 The batch page (`/batch`) provides three input modes:
 
-1. **Source files:** drop or select `.py`, `.cpp`, and `.cc` files. Choose one problem for the selected files; file extensions determine Python 3 or C++17, and filenames are used as sample IDs.
+1. **Source files:** drop or select `.py`, `.cpp`, `.cc`, `.js`, `.java`, `.go`, or `.rs` files. Choose one problem for the selected files; file extensions determine the language, and filenames are used as sample IDs.
 2. **Upload data:** upload a `.jsonl`, `.json`, or `.csv` file. A template CSV can be downloaded from this page.
 3. **Paste JSONL:** enter one submission object per line.
 
@@ -169,7 +169,7 @@ Every input row has these fields:
 | Field | Required | Valid values / limit |
 |---|---:|---|
 | `problem_id` | Yes | Positive integer for an existing problem |
-| `language_id` | Yes | `python3` or `cpp17` |
+| `language_id` | Yes | `python3`, `cpp17`, `javascript`, `java`, `go`, or `rust` |
 | `source_code` | Yes | Non-empty string, at most 64 KiB UTF-8 |
 | `sample_id` | No | String of at most 255 characters |
 
@@ -226,6 +226,15 @@ curl -sS http://localhost:8000/api/problems \
 
 curl -sS http://localhost:8000/api/problems/1 \
   -H "Authorization: Bearer $TOKEN"
+```
+
+Admins can add a problem with its public samples and hidden cases. The new problem is immediately available to all six supported languages; each test is still run inside the language's isolated sandbox:
+
+```bash
+curl -sS -X POST http://localhost:8000/api/problems \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Product","statement":"Read two integers and print their product.","time_limit_ms":1000,"memory_limit_mb":128,"tests":[{"ordinal":1,"input":"3 4\n","expected_output":"12\n","is_hidden":false},{"ordinal":2,"input":"-2 5\n","expected_output":"-10\n","is_hidden":true}]}'
 ```
 
 Submit an A+B solution. The API responds with HTTP `202` and a submission ID; poll that ID for the result:
@@ -309,7 +318,7 @@ curl -sS -X POST "http://localhost:8000/api/batches/$BATCH_ID/rerun-failed" \
 
 ## Seed data and research scripts
 
-`make seed` creates the admin account using `ADMIN_EMAIL` and `ADMIN_PASSWORD` if it does not exist, then seeds six problems with public sample and hidden test cases. Set these variables in `.env` before seeding if you need different credentials. Seed is safe to rerun: existing users, problems, and test cases are retained.
+`make seed` creates the admin account using `ADMIN_EMAIL` and `ADMIN_PASSWORD` if it does not exist, then seeds 16 problems with public sample and hidden test cases. Set these variables in `.env` before seeding if you need different credentials. Seed is safe to rerun: existing users, problems, and test cases are retained.
 
 The scripts under `scripts/` authenticate, submit batch workloads, poll them to completion, export result CSV, and calculate per-model metrics. Set credentials in the environment rather than passing them on a shared command line:
 
@@ -408,7 +417,7 @@ make seed
 - Hidden tests remain in the database/worker and are not returned by API endpoints.
 - Docker shares the host kernel. For stronger isolation, consider a supported runtime such as gVisor or a microVM design such as Firecracker.
 - Wall-clock measurements include sandbox/container overhead and vary by machine; use repeats and report medians.
-- Python 3 and C++17 are the currently supported languages.
+- Python 3, C++17, JavaScript (Node.js 22), Java 21, Go 1.24, and Rust are supported. Each language has a dedicated sandbox image; build all six images on every worker host with `make images`.
 
 ## Deployment and upgrades
 

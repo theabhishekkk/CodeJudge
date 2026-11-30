@@ -9,6 +9,7 @@ import {
   type Problem,
 } from './api';
 import { useNotice } from './notice';
+import { LANGUAGE_FILE_ACCEPT, LANGUAGES } from './languages';
 import {
   createDemoBatch,
   expectedDemoVerdict,
@@ -117,7 +118,7 @@ export function BatchCreatePage() {
           index,
           line: index + 1,
           field: 'filename',
-          message: 'Use a .py, .cpp, or .cc source file',
+          message: 'Use a supported source file extension',
         });
         continue;
       }
@@ -246,13 +247,13 @@ export function BatchCreatePage() {
               onDragOver={(event) => event.preventDefault()}
               onDrop={handleDrop}
             >
-              <strong>Drop many .py, .cpp, or .cc files here</strong>
+              <strong>Drop source files in any supported language</strong>
               <span>Language is inferred from each extension; the filename becomes sample_id.</span>
               <label className="button button-quiet" htmlFor="batch-source-files">Choose files</label>
               <input
                 id="batch-source-files"
                 type="file"
-                accept=".py,.cpp,.cc"
+                accept={LANGUAGE_FILE_ACCEPT}
                 multiple
                 onChange={(event) => {
                   if (event.currentTarget.files) void loadSourceFiles(event.currentTarget.files);
@@ -704,7 +705,7 @@ export function BatchLivePage() {
         <div className="batch-filter-row">
           <label>Verdict<select value={verdictFilter} onChange={(event) => { setVerdictFilter(event.target.value); setPage(0); }}><option value="">All</option>{VERDICTS.map((value) => <option key={value}>{value}</option>)}</select></label>
           <label>Status<select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(0); }}><option value="">All</option>{STATUSES.map((value) => <option key={value}>{value}</option>)}</select></label>
-          <label>Language<select value={languageFilter} onChange={(event) => { setLanguageFilter(event.target.value); setPage(0); }}><option value="">All</option><option value="python3">Python 3</option><option value="cpp17">C++17</option></select></label>
+          <label>Language<select value={languageFilter} onChange={(event) => { setLanguageFilter(event.target.value); setPage(0); }}><option value="">All</option>{LANGUAGES.map((language) => <option value={language.id} key={language.id}>{language.label}</option>)}</select></label>
           <label>Problem<select value={problemFilter} onChange={(event) => { setProblemFilter(event.target.value); setPage(0); }}><option value="">All</option>{problems.map((problem) => <option key={problem.id} value={problem.id}>{problem.title}</option>)}</select></label>
         </div>
         {problemError && <p className="inline-error batch-filter-error" role="alert">{problemError}</p>}

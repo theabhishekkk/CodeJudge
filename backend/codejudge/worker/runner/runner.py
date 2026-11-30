@@ -25,13 +25,15 @@ def _limit_child_resources() -> None:
     resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
 
 
-def _compile_cpp(output_dir: Path, meta_path: Path) -> Path | None:
+def _compile(
+    command: list[str], output_dir: Path, meta_path: Path, timeout_seconds: int
+) -> Path | None:
     executable = output_dir / "program"
     try:
         result = subprocess.run(
-            ["g++", "-std=c++17", "-O2", "-pipe", "/code/main.cpp", "-o", str(executable)],
+            [part.replace("{output}", str(executable)) for part in command],
             capture_output=True,
-            timeout=10,
+            timeout=timeout_seconds,
             check=False,
         )
     except subprocess.TimeoutExpired:
@@ -62,11 +64,32 @@ def main() -> int:
     language = os.environ.get("CODE_LANGUAGE", "python3")
     time_limit_ms = int(os.environ.get("TIME_LIMIT_MS", "2000"))
     command = [sys.executable, "-B", "/code/main.py"]
-    if language == "cpp17":
-        executable = _compile_cpp(output_dir, meta_path)
+    compile_commands = {
+        "cpp17": ["g++", "-std=c++17", "-O2", "-pipe", "/code/main.cpp", "-o", "{output}"],
+        "java": ["javac", "-encoding", "UTF-8", "-d", "/out", "/code/Main.java"],
+        "go": ["go", "build", "-p=2", "-o", "{output}", "/code/main.go"],
+        "rust": ["rustc", "-O", "/code/main.rs", "-o", "{output}"],
+    }
+    compile_timeouts = {"cpp17": 10, "java": 30, "go": 60, "rust": 30}
+    if language == "javascript":
+        command = ["node", "/code/main.js"]
+    elif language == "java":
+        if _compile(compile_commands[language], output_dir, meta_path, compile_timeouts[language]) is None:
+            return 1
+        command = ["java", "-cp", "/out", "Main"]
+    elif language in {"cpp17", "go", "rust"}:
+        executable = _compile(
+            compile_commands[language],
+            output_dir,
+            meta_path,
+            compile_timeouts[language],
+        )
         if executable is None:
             return 1
         command = [str(executable)]
+    elif language != "python3":
+        _write_meta(meta_path, {"exit_code": 1, "compile_error": True, "stderr": "unsupported language"})
+        return 1
 
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
     start = time.perf_counter()

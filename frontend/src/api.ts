@@ -1,3 +1,5 @@
+import type { LanguageId } from './languages';
+
 export interface AuthResponse {
   access_token: string;
   token_type: string;
@@ -61,7 +63,7 @@ export interface StatsSummary {
 
 export interface BatchDraftItem {
   problem_id: number;
-  language_id: 'python3' | 'cpp17';
+  language_id: LanguageId;
   source_code: string;
   sample_id?: string;
 }
