@@ -20,3 +20,7 @@ def test_batch_and_worker_settings_have_safe_defaults() -> None:
     assert settings.BATCH_STALE_PENDING_SECONDS == 120
     assert settings.WORKER_CONCURRENCY >= 1
     assert settings.MAX_PARALLEL_CONTAINERS >= 1
+    assert settings.AI_ENABLED is False
+    assert settings.AI_OLLAMA_MODEL == "qwen2.5-coder:3b"
+    assert settings.AI_TIMEOUT_SECONDS == 45
+    assert settings.AI_RATE_LIMIT_PER_MINUTE == 10

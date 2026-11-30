@@ -25,12 +25,19 @@ def docker_client() -> Iterator[docker.DockerClient]:
     try:
         client = docker.from_env()
         client.ping()
-        client.images.get("codejudge-py:1")
-        client.images.get("codejudge-cpp:1")
+        for image in (
+            "codejudge-py:1",
+            "codejudge-cpp:1",
+            "codejudge-js:1",
+            "codejudge-java:1",
+            "codejudge-go:1",
+            "codejudge-rust:1",
+        ):
+            client.images.get(image)
     except (DockerException, ImageNotFound) as exc:
         if "client" in locals():
             client.close()
-        pytest.skip(f"Docker daemon and codejudge-py:1 are required: {exc}")
+        pytest.skip(f"Docker daemon and all CodeJudge sandbox images are required: {exc}")
     try:
         yield client
     finally:
@@ -54,6 +61,10 @@ def docker_client() -> Iterator[docker.DockerClient]:
             1000,
             128,
         ),
+        (7, "javascript", "const fs=require('fs'); const [a,b]=fs.readFileSync(0,'utf8').trim().split(/\\s+/).map(Number); console.log(a+b);", "AC", 1000, 128),
+        (8, "java", "import java.util.*; public class Main { public static void main(String[] args) { Scanner s = new Scanner(System.in); System.out.println(s.nextLong() + s.nextLong()); } }", "AC", 1000, 256),
+        (9, "go", "package main\nimport \"fmt\"\nfunc main(){ var a,b int; fmt.Scan(&a,&b); fmt.Println(a+b) }", "AC", 1000, 256),
+        (10, "rust", "use std::io::{self, Read}; fn main(){ let mut s=String::new(); io::stdin().read_to_string(&mut s).unwrap(); let v:Vec<i64>=s.split_whitespace().map(|x|x.parse().unwrap()).collect(); println!(\"{}\",v[0]+v[1]); }", "AC", 1000, 256),
     ],
 )
 def test_sandbox_executes_demo_verdict_cases(
@@ -83,7 +94,14 @@ def test_sandbox_executes_demo_verdict_cases(
     monkeypatch.setattr(sandbox.container_semaphore, "acquire", acquire)
     code_dir = tmp_path / "code"
     code_dir.mkdir()
-    filename = "main.py" if language == "python3" else "main.cpp"
+    filename = {
+        "python3": "main.py",
+        "cpp17": "main.cpp",
+        "javascript": "main.js",
+        "java": "Main.java",
+        "go": "main.go",
+        "rust": "main.rs",
+    }[language]
     (code_dir / filename).write_text(source, encoding="utf-8")
     (code_dir / filename).chmod(0o644)
 
@@ -109,7 +127,7 @@ def test_sandbox_executes_demo_verdict_cases(
         actual_output=result["actual_output"],
         expected_output="3\n",
     )
-    assert verdict == expected_verdict
+    assert verdict == expected_verdict, f"{result}"
     assert result["concurrent_containers"] == 1
 
 

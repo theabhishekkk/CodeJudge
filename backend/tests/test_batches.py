@@ -112,7 +112,7 @@ def test_batch_validation_is_all_or_nothing_and_reports_indexes(
         json={
             "items": [
                 _item(problem_id),
-                {"problem_id": 999_999, "language_id": "java", "source_code": ""},
+                {"problem_id": 999_999, "language_id": "brainfuck", "source_code": ""},
             ]
         },
     )

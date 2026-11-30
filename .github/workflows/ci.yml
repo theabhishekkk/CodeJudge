@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   validate:
     runs-on: ubuntu-latest
@@ -20,17 +23,28 @@ jobs:
           cd backend
           python -m pip install -U pip
           pip install -e .
+      - name: Backend lint
+        run: |
+          cd backend
+          ruff check .
       - name: Unit tests
         run: |
           cd backend
           pytest -q
+      - name: Install frontend deps
+        run: |
+          cd frontend
+          npm ci
+      - name: Frontend tests
+        run: |
+          cd frontend
+          npm test
       - name: Frontend build
         run: |
           cd frontend
-          npm install
           npm run build
       - name: Deploy
-        if: github.ref == 'refs/heads/main' && secrets.DEPLOY_SSH_KEY != ''
+        if: github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
         uses: appleboy/ssh-action@v1.0.0
         with:
           host: ${{ secrets.DEPLOY_HOST }}
@@ -38,6 +52,8 @@ jobs:
           key: ${{ secrets.DEPLOY_SSH_KEY }}
           script: |
             cd /opt/codejudge
-            git pull
-            docker compose pull
-            docker compose up -d --remove-orphans
+            git pull --ff-only
+            docker compose build api frontend
+            docker compose run --rm api alembic upgrade head
+            docker compose run --rm api python scripts/seed.py
+            docker compose up -d api frontend

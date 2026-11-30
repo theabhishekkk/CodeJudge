@@ -30,7 +30,16 @@ def create_submission(payload: SubmissionCreateRequest, db: Session = Depends(ge
     problem = db.query(Problem).filter(Problem.id == payload.problem_id).first()
     if problem is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Problem not found")
-    if not payload.source_code or len(payload.source_code.encode("utf-8")) > 65536:
+    if not payload.source_code:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid source code")
+    try:
+        source_size = len(payload.source_code.encode("utf-8"))
+    except UnicodeEncodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid source code",
+        ) from exc
+    if source_size > 65536:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid source code")
     submission = Submission(
         id=str(uuid.uuid4()),

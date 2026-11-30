@@ -9,7 +9,7 @@ CodeJudge is a self-hostable online judge and evaluation harness for AI-generate
 ![React](https://img.shields.io/badge/UI-React-61DAFB?logo=react&logoColor=black)
 ![Docker](https://img.shields.io/badge/Execution-Docker-2496ED?logo=docker&logoColor=white)
 
-**Python 3 · C++17 · AC / WA / RE / TLE / MLE · batch runs · CSV research exports**
+**Python 3 · C++17 · JavaScript · Java · Go · Rust · AC / WA / RE / TLE / MLE · batch runs**
 
 ### Built for safe grading and useful results
 
@@ -48,6 +48,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/DEPLOYMENT.md](docs/D
 
 - [Quickstart](#quickstart-docker-desktop-or-docker-engine)
 - [Using the application](#using-the-application)
+- [Optional local AI coach](#optional-local-ai-coach)
 - [Batch input formats](#batch-input-formats)
 - [API examples](#api-examples)
 - [Batch API reference](#batch-api-reference)
@@ -78,7 +79,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/DEPLOYMENT.md](docs/D
 
    `.env` is private local configuration and must not be committed. Values in `.env.example` are development defaults, not production credentials.
 
-2. Build the Python and C++ sandbox images. The images run only inside Docker; the API does not execute submitted code:
+2. Build all six supported language sandbox images. They run only inside Docker; the API does not execute submitted code:
 
    ```bash
    make images
@@ -90,7 +91,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/DEPLOYMENT.md](docs/D
    make up
    ```
 
-4. Apply database migrations and seed the configured admin account plus six sample problems (including A+B):
+4. Apply database migrations and seed the configured admin account plus 43 sample problems (including A+B):
 
    ```bash
    make migrate
@@ -141,19 +142,40 @@ Vite listens on <http://localhost:5173> and uses `VITE_API_URL`, defaulting to `
 
 1. Register at `/register` or sign in at `/login`.
 2. Choose a challenge from `/problems`, then open a problem such as `/problem/1`.
-3. Select Python 3 or C++17, edit the starter code, and submit.
+3. Select any supported language, edit its starter code, and submit. Every problem can be solved in Python 3, C++17, JavaScript, Java, Go, or Rust.
 4. The submission page polls every second until grading completes. It displays the verdict, wall/CPU time, peak memory, and per-test metrics without revealing hidden inputs or expected outputs.
 5. Review history at `/submissions` and runtime, memory, pass-rate, and verdict statistics at `/dashboard`.
+   The dashboard highlights overall pass rate, accepted submissions, runtime and memory summaries, recent submissions, and verdict distribution.
+   Open `/verdict-guide` for the full meanings of `AC`, `WA`, `RE`, `TLE`, and `MLE`.
 6. Create a batch at `/batch`, then monitor it at `/batches` or `/batch/{id}`. The batch page accepts source files, JSONL, JSON, or CSV; it validates and previews rows before submission. The seeded A+B problem can be used with the 120-sample demo button to exercise correct, wrong, runtime-error, timeout, and memory-limit verdicts.
 
 The frontend stores the JWT access token in local storage and attaches it to authenticated API calls. Unauthorized responses sign the user out; API/network and rate-limit errors appear as notices.
+
+### Optional local AI coach
+
+The problem page includes an optional coach for hints, approach explanations, and code review. It is disabled by default and uses only a locally hosted Ollama service; CodeJudge does not send source code or questions to a hosted AI provider. When enabled, the current solution and optional question are sent to the configured local Ollama instance. Problem statements and public examples may be included in the prompt; hidden tests and expected answers are never queried or sent. The coach reasons about code but does not execute it.
+
+With the Compose stack running:
+
+1. Set `AI_ENABLED=true` in `.env`.
+2. Start the optional Ollama service and download the configured model:
+
+   ```bash
+   docker compose --profile ai up -d ollama
+   docker compose exec ollama ollama pull qwen2.5-coder:3b
+   docker compose up -d api
+   ```
+
+The model download can be several gigabytes and local inference speed depends on available CPU/GPU memory. To disable the feature, set `AI_ENABLED=false` and recreate the API container. The API accepts only local service URLs (`localhost`, loopback, `ollama`, or `host.docker.internal`), has bounded prompt sizes/timeouts, and limits coach requests per user. Do not enable this feature if the configured Ollama service is not trusted.
+
+The authenticated AI endpoints are `GET /api/ai/status` and `POST /api/ai/coach`. The coach request accepts `problem_id`, `mode` (`hint`, `explain`, or `review`), `language_id`, optional `source_code` (up to 64 KiB), and optional `question` (up to 1,500 characters). It returns the model response as plain text; it does not run code or return tests.
 
 ### Batch creation and monitoring
 
 The batch page (`/batch`) provides three input modes:
 
-1. **Source files:** drop or select `.py`, `.cpp`, and `.cc` files. Choose one problem for the selected files; file extensions determine Python 3 or C++17, and filenames are used as sample IDs.
-2. **Upload data:** upload a `.jsonl`, `.json`, or `.csv` file. A template CSV can be downloaded from this page.
+1. **Source files:** drop or select `.py`, `.cpp`, `.cc`, `.js`, `.java`, `.go`, or `.rs` files. Choose one problem for the selected files; file extensions determine the language, and filenames are used as sample IDs.
+2. **Upload data:** upload a `.jsonl`, `.json`, or `.csv` file. Download the six-language A+B CSV template for working sample submissions, or download the separate problem catalog with IDs, public statements, limits, and supported language IDs. The catalog intentionally contains no hidden tests.
 3. **Paste JSONL:** enter one submission object per line.
 
 The page validates inputs locally, lists row/line errors, shows a preview, and displays the total number of submissions after repeats. Optional batch and model names are available. The **Load demo batch** button creates 120 samples for the seeded A+B problem. On the live page, view progress and ETA, verdict distribution, timing/memory metrics, filter and sort submissions, export CSV, cancel pending work, re-run failed items, or copy a link. Demo batches additionally show expected-versus-actual verdict checks.
@@ -167,7 +189,7 @@ Every input row has these fields:
 | Field | Required | Valid values / limit |
 |---|---:|---|
 | `problem_id` | Yes | Positive integer for an existing problem |
-| `language_id` | Yes | `python3` or `cpp17` |
+| `language_id` | Yes | `python3`, `cpp17`, `javascript`, `java`, `go`, or `rust` |
 | `source_code` | Yes | Non-empty string, at most 64 KiB UTF-8 |
 | `sample_id` | No | String of at most 255 characters |
 
@@ -224,6 +246,15 @@ curl -sS http://localhost:8000/api/problems \
 
 curl -sS http://localhost:8000/api/problems/1 \
   -H "Authorization: Bearer $TOKEN"
+```
+
+Admins can add a problem with its public samples and hidden cases. The new problem is immediately available to all six supported languages; each test is still run inside the language's isolated sandbox:
+
+```bash
+curl -sS -X POST http://localhost:8000/api/problems \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Product","statement":"Read two integers and print their product.","time_limit_ms":1000,"memory_limit_mb":128,"tests":[{"ordinal":1,"input":"3 4\n","expected_output":"12\n","is_hidden":false},{"ordinal":2,"input":"-2 5\n","expected_output":"-10\n","is_hidden":true}]}'
 ```
 
 Submit an A+B solution. The API responds with HTTP `202` and a submission ID; poll that ID for the result:
@@ -307,7 +338,7 @@ curl -sS -X POST "http://localhost:8000/api/batches/$BATCH_ID/rerun-failed" \
 
 ## Seed data and research scripts
 
-`make seed` creates the admin account using `ADMIN_EMAIL` and `ADMIN_PASSWORD` if it does not exist, then seeds six problems with public sample and hidden test cases. Set these variables in `.env` before seeding if you need different credentials. Seed is safe to rerun: existing users, problems, and test cases are retained.
+`make seed` creates the admin account using `ADMIN_EMAIL` and `ADMIN_PASSWORD` if it does not exist, then seeds 43 problems with public samples and hidden test cases. Set these variables in `.env` before seeding if you need different credentials. Seed is safe to rerun: existing users, problems, and test cases are retained; missing problems and test cases are added.
 
 The scripts under `scripts/` authenticate, submit batch workloads, poll them to completion, export result CSV, and calculate per-model metrics. Set credentials in the environment rather than passing them on a shared command line:
 
@@ -348,6 +379,11 @@ Copy `.env.example` to `.env` for local Compose runs. Keep `.env` private and ne
 | `MAX_ACTIVE_SUBMISSIONS_PER_USER` | `1000` | Maximum pending plus running submissions for each user |
 | `BATCH_REQUEST_MAX_BYTES` | `20971520` | Maximum HTTP batch-create request body (20 MiB) |
 | `BATCH_STALE_PENDING_SECONDS` | `120` | Minimum pending age before the periodic recovery sweep republishes a task |
+| `AI_ENABLED` | `false` | Enable the optional local Ollama coach |
+| `AI_OLLAMA_URL` | `http://ollama:11434` | Local Ollama base URL; non-local hosts are rejected |
+| `AI_OLLAMA_MODEL` | `qwen2.5-coder:3b` | Model tag already pulled into the Ollama service |
+| `AI_TIMEOUT_SECONDS` | `45` | Local inference timeout, from 5 to 120 seconds |
+| `AI_RATE_LIMIT_PER_MINUTE` | `10` | Maximum local coach requests per user per minute |
 | `WORKER_CONCURRENCY` | CPU count, capped at `4` | Celery task concurrency on each worker instance |
 | `WORKER_POOL` | `threads` for Compose/Make | Celery pool selected by the worker command; threads are recommended for Windows |
 | `MAX_PARALLEL_CONTAINERS` | 2 x CPU count | Concurrent sandbox cap shared by workers with the same host ID |
@@ -406,11 +442,31 @@ make seed
 - Hidden tests remain in the database/worker and are not returned by API endpoints.
 - Docker shares the host kernel. For stronger isolation, consider a supported runtime such as gVisor or a microVM design such as Firecracker.
 - Wall-clock measurements include sandbox/container overhead and vary by machine; use repeats and report medians.
-- Python 3 and C++17 are the currently supported languages.
+- Python 3, C++17, JavaScript (Node.js 22), Java 21, Go 1.24, and Rust are supported. Each language has a dedicated sandbox image; build all six images on every worker host with `make images`.
 
 ## Deployment and upgrades
 
 For production, keep the API/frontend separate from trusted worker hosts. Workers need PostgreSQL, RabbitMQ, Redis, and Docker access; do not pass API JWT or admin credentials to worker containers. Run exactly one Celery Beat service per deployment so the recovery sweeper does not run redundantly.
+
+The default Compose stack binds PostgreSQL, RabbitMQ, RabbitMQ management, and Redis to loopback only; containers continue to communicate over the internal Compose network. Do not expose these infrastructure ports publicly.
+
+### Production app Compose file
+
+`docker-compose.prod.yml` runs only the API and static Nginx frontend. It expects PostgreSQL, RabbitMQ, Redis, and trusted grading workers to be provided separately. Configure `.env` with their reachable URLs and production secrets, and set `VITE_API_URL` to the browser-reachable API URL before building:
+
+```dotenv
+VITE_API_URL=https://api.example.com/api
+```
+
+Then start the app-facing services:
+
+```bash
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+The frontend URL is a build argument baked into the static bundle; setting it only as a runtime container variable has no effect. The frontend container listens on port 80 and is published on host port 5173. Put both services behind a TLS reverse proxy and set `CORS_ALLOW_ORIGINS` to the exact frontend origin. This production file intentionally does not mount the Docker socket or start a worker.
+
+On each separate trusted worker host, build all six sandbox images and install the backend package. Provide the same database, broker, and Redis URLs plus worker-specific settings through its private environment, then run one or more Celery workers and exactly one Beat scheduler for the deployment. Ensure `SANDBOX_WORKDIR` is shared with the local Docker daemon and use a unique `WORKER_HOST_ID` per physical worker host.
 
 ### Before exposing a deployment publicly
 
@@ -439,6 +495,8 @@ docker compose --profile worker up -d --build worker beat
 The queue deletion is only needed when upgrading an existing queue that was declared without priority support. The new queue declaration uses `x-max-priority=10`; interactive submissions have priority 5 and batch submissions priority 1. Do not delete the queue for normal restarts or on a fresh install. The additive batch migration advances to `20261101_0002`.
 
 The easiest way to check service state is `docker compose ps`; API and frontend health checks should be healthy. Confirm the API responds at `/api/health`, the worker consumes the `codejudge` queue, and Beat is running once. For full deployment guidance and capacity trade-offs, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+GitHub Actions runs backend lint/tests and frontend tests/builds on pushes and pull requests. Optional SSH deployment from `main` requires the repository variable `DEPLOY_ENABLED=true` and the `DEPLOY_HOST`, `DEPLOY_USER`, and `DEPLOY_SSH_KEY` secrets; see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) before enabling it.
 
 ## Windows & WSL2 Troubleshooting
 

@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     MAX_ACTIVE_SUBMISSIONS_PER_USER: int = 1000
     BATCH_REQUEST_MAX_BYTES: int = 20 * 1024 * 1024
     BATCH_STALE_PENDING_SECONDS: int = 120
+    AI_ENABLED: bool = False
+    AI_OLLAMA_URL: str = "http://ollama:11434"
+    AI_OLLAMA_MODEL: str = "qwen2.5-coder:3b"
+    AI_TIMEOUT_SECONDS: int = Field(default=45, ge=5, le=120)
+    AI_RATE_LIMIT_PER_MINUTE: int = Field(default=10, ge=1, le=60)
     WORKER_CONCURRENCY: int = Field(default_factory=lambda: min(os.cpu_count() or 1, 4), ge=1)
     MAX_PARALLEL_CONTAINERS: int = Field(default_factory=lambda: (os.cpu_count() or 1) * 2, ge=1)
     WORKER_HOST_ID: str = Field(default_factory=socket.gethostname)

@@ -14,7 +14,7 @@ router = APIRouter(prefix="/problems", tags=["problems"])
 
 @router.get("", response_model=list[ProblemOut])
 def list_problems(db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> list[Problem]:
-    return db.query(Problem).all()
+    return db.query(Problem).order_by(Problem.id).all()
 
 
 @router.get("/{problem_id}", response_model=ProblemDetailOut)

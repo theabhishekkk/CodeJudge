@@ -195,7 +195,16 @@ def evaluate_submission(self: Any, submission_id: str) -> str:
             cleanup_workdir(workdir)
             workdir = create_submission_workdir(settings.SANDBOX_WORKDIR, submission_id)
             code_dir = workdir / "code"
-            source_filename = "main.py" if submission.language_id == "python3" else "main.cpp"
+            source_filename = {
+                "python3": "main.py",
+                "cpp17": "main.cpp",
+                "javascript": "main.js",
+                "java": "Main.java",
+                "go": "main.go",
+                "rust": "main.rs",
+            }.get(submission.language_id)
+            if source_filename is None:
+                raise RuntimeError(f"Unsupported language: {submission.language_id}")
             source_path = code_dir / source_filename
             source_path.write_text(submission.source_code, encoding="utf-8")
             source_path.chmod(0o644)

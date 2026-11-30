@@ -32,6 +32,18 @@ def _read_text(path: Path, *, limit: int | None = None) -> str:
     return content.decode("utf-8", errors="replace")
 
 
+def _read_stderr(output_dir: Path, metadata: dict[str, Any]) -> str:
+    stderr = _read_text(output_dir / "stderr.txt", limit=4096)
+    if stderr:
+        return stderr
+    metadata_stderr = metadata.get("stderr")
+    if not isinstance(metadata_stderr, str):
+        return ""
+    return metadata_stderr.encode("utf-8", errors="replace")[:4096].decode(
+        "utf-8", errors="replace"
+    )
+
+
 def run_sandbox_command(
     language: str,
     code_path: str,
@@ -55,7 +67,15 @@ def run_sandbox_command(
         except DockerException as exc:
             raise SandboxExecutionError("Docker daemon is unavailable") from exc
 
-        image = {"python3": "codejudge-py:1", "cpp17": "codejudge-cpp:1"}.get(language)
+        images = {
+            "python3": "codejudge-py:1",
+            "cpp17": "codejudge-cpp:1",
+            "javascript": "codejudge-js:1",
+            "java": "codejudge-java:1",
+            "go": "codejudge-go:1",
+            "rust": "codejudge-rust:1",
+        }
+        image = images.get(language)
         if image is None:
             raise SandboxExecutionError(f"Unsupported language: {language}")
         try:
@@ -75,7 +95,14 @@ def run_sandbox_command(
         os.chmod(output_dir, 0o777)
 
         timeout_s = max(0.1, time_limit_ms / 1000)
-        watchdog_s = timeout_s + (10 if language == "cpp17" else 0) + 3
+        tmpfs_size_mb = 128 if language == "go" else 16
+        compile_watchdog_s = {
+            "cpp17": 13,
+            "java": 33,
+            "go": 63,
+            "rust": 33,
+        }.get(language, 0)
+        watchdog_s = timeout_s + compile_watchdog_s + 3
         capacity_lease_seconds = max(120, math.ceil(time_limit_ms / 1000) + 20)
         runtime = settings.SANDBOX_RUNTIME or None
         watchdog_fired = False
@@ -94,15 +121,17 @@ def run_sandbox_command(
                     nano_cpus=500_000_000,
                     pids_limit=64,
                     read_only=True,
-                    tmpfs={"/tmp": "rw,noexec,nosuid,size=16m"},
+                    tmpfs={"/tmp": f"rw,noexec,nosuid,size={tmpfs_size_mb}m"},
                     user="65534:65534",
                     cap_drop=["ALL"],
                     security_opt=["no-new-privileges"],
-                    ulimits=[Ulimit(name="nofile", soft=64, hard=64)],
+                    ulimits=[Ulimit(name="nofile", soft=256, hard=256)],
                     environment={
                         "PYTHONDONTWRITEBYTECODE": "1",
                         "CODE_LANGUAGE": language,
                         "TIME_LIMIT_MS": str(time_limit_ms),
+                        "GOCACHE": "/tmp/go-cache",
+                        "TMPDIR": "/tmp",
                     },
                     volumes={
                         str(Path(code_path).resolve()): {"bind": "/code", "mode": "ro"},
@@ -145,7 +174,7 @@ def run_sandbox_command(
                     "missing_meta": not bool(metadata),
                     "compile_error": bool(metadata.get("compile_error", False)),
                     "actual_output": _read_text(output_dir / "output.txt", limit=10_485_760),
-                    "stderr": _read_text(output_dir / "stderr.txt", limit=4096),
+                    "stderr": _read_stderr(output_dir, metadata),
                     "wall_ms": int(metadata.get("wall_ms", 0)),
                     "cpu_ms": int(metadata.get("cpu_ms", 0)),
                     "memory_kb": int(metadata.get("memory_kb", 0)),

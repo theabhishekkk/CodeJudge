@@ -6,6 +6,10 @@ from enum import Enum
 class Language(str, Enum):
     PYTHON3 = "python3"
     CPP17 = "cpp17"
+    JAVASCRIPT = "javascript"
+    JAVA = "java"
+    GO = "go"
+    RUST = "rust"
 
 
 class SubmissionStatus(str, Enum):

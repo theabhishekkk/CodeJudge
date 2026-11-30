@@ -1,5 +1,6 @@
 import type { BatchDraftItem } from './api';
 export type { BatchDraftItem } from './api';
+import { isLanguageId, LANGUAGES } from './languages';
 
 export type BatchLanguage = BatchDraftItem['language_id'];
 
@@ -24,9 +25,11 @@ const REQUIRED_FIELDS = ['problem_id', 'language_id', 'source_code'] as const;
 
 export function inferLanguageFromFilename(filename: string): BatchLanguage | null {
   const extension = filename.split('.').pop()?.toLowerCase();
-  if (extension === 'py') return 'python3';
-  if (extension === 'cpp' || extension === 'cc') return 'cpp17';
-  return null;
+  const language = LANGUAGES.find((item) =>
+    item.extension === `.${extension}`
+    || (item.id === 'cpp17' && extension === 'cc'),
+  );
+  return language?.id ?? null;
 }
 
 export function parseBatchInput(contents: string, filename: string): BatchParseResult {
@@ -205,8 +208,8 @@ function parseRecords(
       item.problem_id = problemId;
     }
 
-    if (value.language_id !== 'python3' && value.language_id !== 'cpp17') {
-      errors.push({ index, line, field: 'language_id', message: 'Must be python3 or cpp17' });
+    if (!isLanguageId(value.language_id)) {
+      errors.push({ index, line, field: 'language_id', message: 'Choose a supported language' });
     } else {
       item.language_id = value.language_id;
     }
