@@ -23,6 +23,14 @@ import { useNotice } from './notice';
 const PYTHON_STARTER = `import sys\n\n\ndef solve():\n    data = sys.stdin.read().strip().split()\n    # TODO: implement your solution\n    print(data)\n\n\nif __name__ == "__main__":\n    solve()\n`;
 const CPP_STARTER = `#include <iostream>\nusing namespace std;\n\nint main() {\n    // Read input, solve the problem, and print the answer\n    return 0;\n}\n`;
 
+const VERDICT_GUIDE = [
+  { code: 'AC', name: 'Accepted', description: 'Your solution passed every test case.', tone: 'success' },
+  { code: 'WA', name: 'Wrong Answer', description: 'The program ran, but its output differed from the expected answer.', tone: 'danger' },
+  { code: 'RE', name: 'Runtime Error', description: 'The program crashed or exited with an error.', tone: 'danger' },
+  { code: 'TLE', name: 'Time Limit Exceeded', description: 'The solution exceeded the problem time limit.', tone: 'warning' },
+  { code: 'MLE', name: 'Memory Limit Exceeded', description: 'The solution exceeded the problem memory limit.', tone: 'warning' },
+];
+
 function PageTitle({ eyebrow, children }: { eyebrow?: string; children: string }) {
   return (
     <div className="page-title">
@@ -87,6 +95,7 @@ function AppLayout() {
               <NavLink to="/dashboard" className={({ isActive }) => isActive ? 'nav-active' : ''}>Dashboard</NavLink>
               <NavLink to="/batch" className={({ isActive }) => isActive ? 'nav-active' : ''}>Batch Run</NavLink>
               <NavLink to="/batches" className={({ isActive }) => isActive ? 'nav-active' : ''}>Batches</NavLink>
+              <NavLink to="/verdict-guide" className={({ isActive }) => isActive ? 'nav-active' : ''}>Guide</NavLink>
               <div className="profile-menu">
                 <span className="profile-avatar" aria-hidden="true">{user.email.charAt(0).toUpperCase()}</span>
                 <span className="profile-info"><strong>My workspace</strong><small>{user.email}</small></span>
@@ -117,6 +126,7 @@ function AppLayout() {
           <Route path="/submissions" element={<RequireAuth><SubmissionsPage /></RequireAuth>} />
           <Route path="/submissions/:id" element={<RequireAuth><SubmissionPage /></RequireAuth>} />
           <Route path="/dashboard" element={<RequireAuth><DashboardPage /></RequireAuth>} />
+          <Route path="/verdict-guide" element={<RequireAuth><VerdictGuidePage /></RequireAuth>} />
           <Route path="/batch" element={<RequireAuth><BatchCreatePage /></RequireAuth>} />
           <Route path="/batches" element={<RequireAuth><BatchHistoryPage /></RequireAuth>} />
           <Route path="/batch/:id" element={<RequireAuth><BatchLivePage /></RequireAuth>} />
@@ -540,11 +550,41 @@ function SubmissionsPage() {
   );
 }
 
+function VerdictGuidePage() {
+  return (
+    <>
+      <PageTitle eyebrow="Reference">Verdict guide</PageTitle>
+      <p className="section-lead">Understand exactly what each submission outcome means.</p>
+      <div className="verdict-guide-grid">
+        {VERDICT_GUIDE.map((verdict) => (
+          <article className="card verdict-guide-card" key={verdict.code}>
+            <div className="verdict-guide-heading">
+              <span className={`verdict-guide-symbol verdict-${verdict.tone}`}>{verdict.code}</span>
+              <div><p className="eyebrow">{verdict.code}</p><h2>{verdict.name}</h2></div>
+            </div>
+            <p>{verdict.description}</p>
+          </article>
+        ))}
+      </div>
+    </>
+  );
+}
+
 function DashboardPage() {
   const [stats, setStats] = useState<StatsSummary | null>(null);
+  const [submissions, setSubmissions] = useState<SubmissionSummary[] | null>(null);
+  const [problemNames, setProblemNames] = useState<Record<number, string>>({});
   const [error, setError] = useState('');
   useEffect(() => {
     api.getStats().then(setStats).catch((cause: unknown) => setError(errorMessage(cause)));
+    api.getSubmissions()
+      .then(setSubmissions)
+      .catch((cause: unknown) => setError(errorMessage(cause)));
+    api.getProblems()
+      .then((items) => {
+        setProblemNames(Object.fromEntries(items.map((item) => [item.id, item.title])));
+      })
+      .catch(() => undefined);
   }, []);
   const distribution = useMemo(() => {
     if (!stats) return [];
@@ -560,27 +600,52 @@ function DashboardPage() {
   if (!stats) return <Loading label="Loading dashboard…" />;
   return (
     <>
-      <PageTitle eyebrow="Performance overview">Dashboard</PageTitle>
-      <p className="section-lead">A snapshot of your submissions and execution performance.</p>
-      <div className="metric-grid dashboard-metrics">
-        <Metric label="Total submissions" value={String(stats.total)} />
-        <Metric label="Pass rate" value={`${stats.pass_rate.toFixed(1)}%`} />
-        <Metric label="Median runtime" value={formatMetric(stats.median_time_ms, 'ms')} />
-        <Metric label="P95 runtime" value={formatMetric(stats.p95_time_ms, 'ms')} />
-        <Metric label="Median memory" value={formatMetric(stats.median_memory_kb, 'KB')} />
-        <Metric label="P95 memory" value={formatMetric(stats.p95_memory_kb, 'KB')} />
+      <div className="dashboard-heading">
+        <div><PageTitle eyebrow="Command center">Your progress</PageTitle><p className="section-lead">Track your judging activity, verdicts, and performance.</p></div>
+        <Link className="button button-primary" to="/problems">Solve a problem</Link>
       </div>
-      <section className="card distribution-card">
-        <div className="table-heading"><div><p className="eyebrow">Verdicts</p><h2>Verdict distribution</h2></div><span className="muted-copy">{stats.total} total</span></div>
-        <div className="distribution-list">
-          {distribution.map(({ verdict, count, percent }) => (
-            <div className="distribution-row" key={verdict}>
-              <div className="distribution-label"><VerdictBadge verdict={verdict} /><span>{count} {count === 1 ? 'submission' : 'submissions'}</span><strong>{percent.toFixed(1)}%</strong></div>
-              <div className="bar-track"><span className={`bar-fill bar-${verdict.toLowerCase()}`} style={{ width: `${percent}%` }} /></div>
-            </div>
-          ))}
+      <div className="dashboard-hero-grid">
+        <article className="card pass-rate-card">
+          <p className="eyebrow">Overall pass rate</p>
+          <strong>{stats.pass_rate.toFixed(1)}<small>%</small></strong>
+          <div className="pass-rate-ring" style={{ '--pass-rate': `${stats.pass_rate * 3.6}deg` } as React.CSSProperties}>
+            <span>{stats.completed}/{stats.total}</span>
+          </div>
+        </article>
+        <div className="dashboard-kpis">
+          <Metric label="Submissions" value={String(stats.total)} />
+          <Metric label="Accepted" value={String(stats.verdicts.AC ?? 0)} />
+          <Metric label="Median runtime" value={formatMetric(stats.median_time_ms, 'ms')} />
+          <Metric label="Peak memory" value={formatMetric(stats.p95_memory_kb, 'KB')} />
         </div>
-      </section>
+      </div>
+      <div className="dashboard-content-grid">
+        <section className="card distribution-card">
+          <div className="table-heading"><div><p className="eyebrow">Verdicts</p><h2>Verdict distribution</h2></div><Link className="text-button" to="/verdict-guide">View guide</Link></div>
+          <div className="distribution-list">
+            {distribution.map(({ verdict, count, percent }) => (
+              <div className="distribution-row" key={verdict}>
+                <div className="distribution-label"><VerdictBadge verdict={verdict} /><span>{count} {count === 1 ? 'submission' : 'submissions'}</span><strong>{percent.toFixed(1)}%</strong></div>
+                <div className="bar-track"><span className={`bar-fill bar-${verdict.toLowerCase()}`} style={{ width: `${percent}%` }} /></div>
+              </div>
+            ))}
+            {distribution.length === 0 && <EmptyState>No verdicts submitted yet.</EmptyState>}
+          </div>
+        </section>
+        <section className="card recent-card">
+          <div className="table-heading"><div><p className="eyebrow">Recent</p><h2>Latest submissions</h2></div><Link className="text-button" to="/submissions">View all</Link></div>
+          {submissions && submissions.length > 0 ? (
+            <div className="recent-list">
+              {submissions.slice(0, 5).map((item) => (
+                <Link className="recent-row" to={`/submissions/${item.id}`} key={item.id}>
+                  <div><strong>{problemNames[item.problem_id] ?? `Problem #${item.problem_id}`}</strong><span>{item.language_id} · {formatDate(item.created_at)}</span></div>
+                  <VerdictBadge verdict={item.verdict} status={item.status} />
+                </Link>
+              ))}
+            </div>
+          ) : <EmptyState>Submit a solution to start your activity.</EmptyState>}
+        </section>
+      </div>
     </>
   );
 }
