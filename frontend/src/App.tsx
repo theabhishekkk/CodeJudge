@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Link,
+  NavLink,
   Navigate,
   Route,
   Routes,
@@ -81,13 +82,16 @@ function AppLayout() {
         <nav className="nav-links" aria-label="Main navigation">
           {user ? (
             <>
-              <Link to="/problems">Problems</Link>
-              <Link to="/submissions">Submissions</Link>
-              <Link to="/dashboard">Dashboard</Link>
-              <Link to="/batch">Batch Run</Link>
-              <Link to="/batches">Batches</Link>
-              <span className="user-email">{user.email}</span>
-              <button className="button button-quiet button-small" onClick={logout}>Logout</button>
+              <NavLink to="/problems" className={({ isActive }) => isActive ? 'nav-active' : ''}>Problems</NavLink>
+              <NavLink to="/submissions" className={({ isActive }) => isActive ? 'nav-active' : ''}>Submissions</NavLink>
+              <NavLink to="/dashboard" className={({ isActive }) => isActive ? 'nav-active' : ''}>Dashboard</NavLink>
+              <NavLink to="/batch" className={({ isActive }) => isActive ? 'nav-active' : ''}>Batch Run</NavLink>
+              <NavLink to="/batches" className={({ isActive }) => isActive ? 'nav-active' : ''}>Batches</NavLink>
+              <div className="profile-menu">
+                <span className="profile-avatar" aria-hidden="true">{user.email.charAt(0).toUpperCase()}</span>
+                <span className="profile-info"><strong>My workspace</strong><small>{user.email}</small></span>
+                <button className="profile-logout" onClick={logout} title="Sign out" aria-label="Sign out">↗</button>
+              </div>
             </>
           ) : (
             <>
@@ -221,21 +225,51 @@ function AuthPage({ mode }: { mode: 'login' | 'register' }) {
 function ProblemsPage() {
   const [problems, setProblems] = useState<Problem[] | null>(null);
   const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
+  const [sort, setSort] = useState<'default' | 'fastest' | 'memory'>('default');
   useEffect(() => {
     api.getProblems().then(setProblems).catch((cause: unknown) => setError(errorMessage(cause)));
   }, []);
+  const visibleProblems = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    const items = (problems ?? []).filter((problem) =>
+      !query
+      || problem.title.toLowerCase().includes(query)
+      || problem.statement.toLowerCase().includes(query),
+    );
+    if (sort === 'fastest') return [...items].sort((a, b) => a.time_limit_ms - b.time_limit_ms);
+    if (sort === 'memory') return [...items].sort((a, b) => a.memory_limit_mb - b.memory_limit_mb);
+    return items;
+  }, [problems, search, sort]);
 
   return (
     <>
-      <PageTitle eyebrow="Problem set">Choose a challenge</PageTitle>
-      <p className="section-lead">Practice with a curated set of algorithmic problems. Every submission is tested in an isolated container.</p>
+      <div className="problem-page-heading">
+        <div>
+          <PageTitle eyebrow="Problem set">Choose a challenge</PageTitle>
+          <p className="section-lead">Practice with curated algorithmic problems in isolated containers.</p>
+        </div>
+        <div className="problem-toolbar">
+          <label className="search-control">
+            <span aria-hidden="true">⌕</span>
+            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search problems" aria-label="Search problems" />
+          </label>
+          <select value={sort} onChange={(event) => setSort(event.target.value as 'default' | 'fastest' | 'memory')} aria-label="Sort problems">
+            <option value="default">Problem order</option>
+            <option value="fastest">Fastest limit</option>
+            <option value="memory">Lowest memory</option>
+          </select>
+        </div>
+      </div>
       {error ? <EmptyState>{error}</EmptyState> : problems === null ? <Loading label="Loading problems…" /> : (
         <div className="problem-grid">
-          {problems.map((problem, index) => (
+          {visibleProblems.map((problem, index) => (
             <Link className="card problem-card" to={`/problem/${problem.id}`} key={problem.id}>
               <div className="problem-card-top">
-                <span className="problem-index">{String(index + 1).padStart(2, '0')}</span>
-                <span className="difficulty">Practice</span>
+                <span className="problem-index">#{problem.id}</span>
+                <span className={`difficulty ${problem.time_limit_ms <= 1000 ? 'difficulty-easy' : 'difficulty-medium'}`}>
+                  {problem.time_limit_ms <= 1000 ? 'Easy' : 'Medium'}
+                </span>
               </div>
               <h2>{problem.title}</h2>
               <p>{problem.statement}</p>
@@ -265,14 +299,18 @@ function ProblemPage() {
     if (!id) return;
     setProblem(null);
     setError('');
+    const saved = localStorage.getItem(`codejudge.draft.${id}.${language}`);
+    if (saved) setSource(saved);
     api.getProblem(id)
       .then(setProblem)
       .catch((cause: unknown) => setError(errorMessage(cause)));
   }, [id]);
 
   function changeLanguage(next: 'python3' | 'cpp17') {
+    if (id) localStorage.setItem(`codejudge.draft.${id}.${language}`, source);
     setLanguage(next);
-    setSource(next === 'python3' ? PYTHON_STARTER : CPP_STARTER);
+    const saved = id ? localStorage.getItem(`codejudge.draft.${id}.${next}`) : null;
+    setSource(saved ?? (next === 'python3' ? PYTHON_STARTER : CPP_STARTER));
   }
 
   async function submitSolution() {
@@ -283,6 +321,7 @@ function ProblemPage() {
     setSubmitting(true);
     setError('');
     try {
+      if (id) localStorage.setItem(`codejudge.draft.${id}.${language}`, source);
       const submission = await api.createSubmission({
         problem_id: Number(id),
         language_id: language,
@@ -352,7 +391,10 @@ function ProblemPage() {
               autoCapitalize="off"
               autoCorrect="off"
               value={source}
-              onChange={(event) => setSource(event.target.value)}
+              onChange={(event) => {
+                setSource(event.target.value);
+                if (id) localStorage.setItem(`codejudge.draft.${id}.${language}`, event.target.value);
+              }}
               aria-label="Solution source code"
             />
           </div>
