@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
+
 from codejudge.core.config import Settings
 
 
@@ -24,3 +28,11 @@ def test_batch_and_worker_settings_have_safe_defaults() -> None:
     assert settings.AI_OLLAMA_MODEL == "qwen2.5-coder:3b"
     assert settings.AI_TIMEOUT_SECONDS == 45
     assert settings.AI_RATE_LIMIT_PER_MINUTE == 10
+
+
+def test_sandbox_workdir_defaults_to_user_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SANDBOX_WORKDIR", raising=False)
+
+    settings = Settings(_env_file=None)
+
+    assert settings.SANDBOX_WORKDIR == str(Path.home() / ".cache" / "codejudge")

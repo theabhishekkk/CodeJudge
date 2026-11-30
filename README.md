@@ -389,7 +389,7 @@ Copy `.env.example` to `.env` for local Compose runs. Keep `.env` private and ne
 | `MAX_PARALLEL_CONTAINERS` | 2 x CPU count | Concurrent sandbox cap shared by workers with the same host ID |
 | `WORKER_HOST_ID` | Hostname | Redis capacity-lease scope: same value for workers on one physical host, distinct value across hosts |
 | `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | `10` / `20` | SQLAlchemy connection pool sizing per process |
-| `SANDBOX_WORKDIR` | `/tmp/codejudge` | Host/worker work directory shared with sandbox containers |
+| `SANDBOX_WORKDIR` | `~/.cache/codejudge` | User-writable host/worker directory shared with sandbox containers |
 | `SANDBOX_RUNTIME` | Empty | Optional Docker runtime name (must be installed on every worker host) |
 | `STOP_ON_FIRST_FAIL` | `true` | Stop a submission after its first failed test |
 | `FRONTEND_ORIGIN`, `CORS_ALLOW_ORIGINS` | `http://localhost:5173` | Browser origin and allowed CORS origins |
@@ -502,7 +502,7 @@ GitHub Actions runs backend lint/tests and frontend tests/builds on pushes and p
 
 - **Line endings:** Git must check out repository text files with LF (Linux) line endings. CRLF files can prevent Linux Docker sandbox runner scripts from starting correctly and can surface as Runtime Error verdicts. The repository's `.gitattributes` enforces LF; in WSL, set `git config --global core.autocrlf false` and, if needed, re-normalize tracked files with `git add --renormalize .`.
 - **Resource constraints:** On machines with 8 GB RAM or less, set `MAX_PARALLEL_CONTAINERS=1` in `.env` and start the host worker with `WORKER_CONCURRENCY=1`. Limiting both concurrent sandboxes and worker tasks helps prevent out-of-memory kills and swap-induced Time Limit Exceeded (TLE) verdicts.
-- **Host worker workspace:** The host worker must be able to create submission directories in `SANDBOX_WORKDIR`. Docker-created `/tmp/codejudge` directories can be owned by root and unwritable by the WSL user; use a user-owned path such as `$HOME/.cache/codejudge` in `.env` for host workers.
+- **Host worker workspace:** The host worker must be able to create submission directories in `SANDBOX_WORKDIR`. The host worker defaults to the user-owned `$HOME/.cache/codejudge`; avoid using a root-owned `/tmp/codejudge` directory created by Docker.
 
 To rebuild both sandbox images and restart the local services with those resource settings:
 
@@ -521,6 +521,7 @@ if [ -f .venv/bin/activate ]; then source .venv/bin/activate; fi
 set -a
 source .env
 set +a
+export SANDBOX_WORKDIR="${SANDBOX_WORKDIR:-$HOME/.cache/codejudge}"
 mkdir -p "$SANDBOX_WORKDIR"
 chmod 700 "$SANDBOX_WORKDIR"
 make worker WORKER_POOL=threads WORKER_CONCURRENCY=1

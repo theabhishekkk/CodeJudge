@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import socket
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import AliasChoices, Field
@@ -39,7 +40,9 @@ class Settings(BaseSettings):
     WORKER_HOST_ID: str = Field(default_factory=socket.gethostname)
     DB_POOL_SIZE: int = 10
     DB_MAX_OVERFLOW: int = 20
-    SANDBOX_WORKDIR: str = "/tmp/codejudge"
+    SANDBOX_WORKDIR: str = Field(
+        default_factory=lambda: str(Path.home() / ".cache" / "codejudge")
+    )
     SANDBOX_RUNTIME: str = ""
     STOP_ON_FIRST_FAIL: bool = True
     POSTGRES_DB: str = "codejudge"
