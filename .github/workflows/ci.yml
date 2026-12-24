@@ -77,8 +77,32 @@ jobs:
         if: failure()
         run: docker compose --profile worker logs --tail 200
 
+  server:
+    name: Public server setup on ARM
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install
+        run: sudo DOMAIN=localhost bash scripts/setup_server.sh
+      - name: Site and API answer over HTTPS
+        run: |
+          curl -fsSk --retry 10 --retry-all-errors https://localhost/ | grep -q '<div id="root">'
+          curl -fsSk https://localhost/api/health
+      - name: Only the web ports are public
+        run: |
+          sudo docker ps --format '{{.Names}} {{.Ports}}'
+          ! sudo docker ps --format '{{.Ports}}' | tr ',' '\n' | grep -E '(0\.0\.0\.0|\[::\]):' | grep -vE ':(80|443)->'
+      - name: Smoke test six languages and every verdict
+        run: sudo make smoke
+      - name: A second run updates in place
+        run: sudo bash scripts/setup_server.sh
+      - name: Service logs
+        if: failure()
+        run: sudo docker compose --profile worker logs --tail 100
+
   deploy:
-    needs: [backend, frontend, end-to-end]
+    needs: [backend, frontend, end-to-end, server]
     if: github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     steps:
@@ -90,8 +114,5 @@ jobs:
           script: |
             set -e
             cd /opt/codejudge
-            git pull --ff-only
-            docker compose build api frontend
-            docker compose run --rm api alembic upgrade head
-            docker compose run --rm api python scripts/seed.py
-            docker compose up -d api frontend
+            sudo git pull --ff-only
+            sudo bash scripts/setup_server.sh

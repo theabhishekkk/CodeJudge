@@ -39,6 +39,34 @@ The optional Compose worker profile mounts `/var/run/docker.sock`, which grants 
 
 Scale workers as required, but do not scale Beat. On a host-based development setup, `make worker` embeds Beat for convenience; use a separate Beat process in production.
 
+## One public server (for example Oracle Cloud Always Free)
+
+`scripts/setup_server.sh` installs everything on one Ubuntu machine: Docker, all services, workers, and HTTPS through Caddy. CI runs it on an ARM machine, the processor type of Oracle's free `VM.Standard.A1.Flex` shape. Use a machine that has no other purpose, because the worker controls Docker on it.
+
+1. Create an account at [cloud.oracle.com/free](https://cloud.oracle.com/free). The home region cannot be changed later, and Always Free machines exist only there.
+2. Open **Compute > Instances > Create instance** and choose:
+   - Image: **Canonical Ubuntu 24.04**. Shape: **Ampere > VM.Standard.A1.Flex** with 2 OCPUs and 12 GB of memory.
+   - Networking: a new virtual cloud network with a public subnet and a public IPv4 address.
+   - SSH keys: download the private key. Boot volume: 100 GB (200 GB in total are free).
+3. On the instance page, open its subnet, then the default security list, and add an ingress rule: source `0.0.0.0/0`, protocol TCP, destination ports `80,443`. Do not open any other port.
+4. Connect, then install:
+
+   ```bash
+   ssh -i path/to/private.key ubuntu@PUBLIC_IP
+   sudo git clone https://github.com/theabhishekkk/CodeJudge.git /opt/codejudge
+   sudo ADMIN_EMAIL=you@example.com bash /opt/codejudge/scripts/setup_server.sh
+   ```
+
+The script prints the address, such as `https://203-0-113-7.sslip.io`. This free name contains the IP address and needs no registration. For your own domain, point its DNS record to the server first and add `DOMAIN=judge.example.com` before `bash`. Passwords are random and stored only in `/opt/codejudge/.env`, which only root can read.
+
+To update, run `sudo git -C /opt/codejudge pull` and the script again. It keeps `.env` and the data.
+
+Known limits of the free machine:
+
+- "Out of host capacity" means that the region has no free machine at the moment. Try another availability domain or try again later.
+- Oracle may reclaim an Always Free machine that stays below 20% CPU, network, and memory use for seven days. Keep backups.
+- Anyone who opens the site can register and run code in the sandboxes. Limits per user apply, see [Capacity and environment](#capacity-and-environment).
+
 ## Production app Compose file
 
 `docker-compose.prod.yml` starts only the API and static Nginx frontend. It assumes PostgreSQL, RabbitMQ, Redis, and workers are managed separately. Set their connection URLs and production credentials in a private `.env`; set `VITE_API_URL` to the browser-reachable API URL before building because Vite embeds it in the frontend bundle:
@@ -120,4 +148,4 @@ Set `SANDBOX_RUNTIME` only when the configured Docker runtime is installed and a
 
 ## GitHub Actions
 
-Pull requests and pushes to `main` run backend checks, frontend checks, and a full-stack sandbox job in parallel. Deployment requires all three to pass. The optional SSH deployment runs only for `main` when the repository variable `DEPLOY_ENABLED` is set to `true`; configure the `DEPLOY_HOST`, `DEPLOY_USER`, and `DEPLOY_SSH_KEY` repository secrets as well. The remote host must have the repository checked out at `/opt/codejudge`, a private `.env`, and Docker Compose available. This workflow deploys the default Compose stack, applies migrations, and runs the idempotent seed script. For a deployment using `docker-compose.prod.yml` and externally managed services, adapt the workflow commands to select that Compose file and preserve the separate worker/Beat deployment.
+Pull requests and pushes to `main` run backend checks, frontend checks, and a full-stack sandbox job in parallel. Deployment requires all of them and the server setup job to pass. The optional SSH deployment runs only for `main` when the repository variable `DEPLOY_ENABLED` is set to `true`; configure the `DEPLOY_HOST`, `DEPLOY_USER`, and `DEPLOY_SSH_KEY` repository secrets as well. The remote host must have been set up with `scripts/setup_server.sh` in `/opt/codejudge`, and the user needs `sudo` without a password. The job pulls `main` and runs the script again, which updates all services and workers, applies migrations, and runs the idempotent seed script. For a deployment using `docker-compose.prod.yml` and externally managed services, adapt the workflow commands to select that Compose file and preserve the separate worker/Beat deployment.
