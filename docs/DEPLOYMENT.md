@@ -55,6 +55,8 @@ The frontend container listens on port 80 (published as host port 5173). Place b
 
 ## Upgrade existing deployments
 
+Run `make images` on every worker host: the runner contract changed and images are now tagged `:2`. If PostgreSQL still uses the old anonymous Compose volume, copy it to `postgres_data` first, as described in the README.
+
 The batch migration is additive and advances Alembic to `20261101_0002`. Back up PostgreSQL first. Pause API publishing and workers during the broker queue change:
 
 ```bash
@@ -85,6 +87,8 @@ All settings are environment-backed. The API loads the private `.env`; Compose p
 | `WORKER_CONCURRENCY` | CPU count, capped at `4` | Celery concurrency per worker instance |
 | `MAX_PARALLEL_CONTAINERS` | 2 x CPU count | Concurrent sandbox cap shared by workers on one host |
 | `WORKER_HOST_ID` | Hostname | Redis capacity-lease scope; use the same value for all worker instances on one physical host and a distinct value on each host |
+| `SANDBOX_CPUS` | `1` | CPU limit per sandbox container |
+| `COMPILE_MEMORY_MB` | `512` | Memory limit of the compile container; size worker hosts for concurrency × this value |
 | `WORKER_POOL` | `threads` in Compose/Make | Celery pool; threads are recommended on Windows |
 | `DB_POOL_SIZE` | `10` | SQLAlchemy pool size per process |
 | `DB_MAX_OVERFLOW` | `20` | Additional SQLAlchemy connections per process |
@@ -97,8 +101,9 @@ Set `SANDBOX_RUNTIME` only when the configured Docker runtime is installed and a
 ## Operating checks
 
 - Confirm all workers consume the `codejudge` queue and Beat is running exactly once.
-- Confirm each worker host can access Docker and has all six sandbox images (`codejudge-py:1`, `codejudge-cpp:1`, `codejudge-js:1`, `codejudge-java:1`, `codejudge-go:1`, and `codejudge-rust:1`).
+- Confirm each worker host can access Docker and has all six sandbox images (`codejudge-py:2`, `codejudge-cpp:2`, `codejudge-js:2`, `codejudge-java:2`, `codejudge-go:2`, and `codejudge-rust:2`).
 - Monitor queue depth, pending/running submissions, Redis lease availability, database connection usage, and Docker capacity.
+- Run `make smoke` after a deployment to grade six languages and every verdict end to end.
 - Use `make test` for the default unit/API suite, `make test-docker` for real sandbox and worker-recovery tests, and `make lint` before deployment.
 
 ## Example cloud setup
@@ -111,4 +116,4 @@ Set `SANDBOX_RUNTIME` only when the configured Docker runtime is installed and a
 
 ## GitHub Actions
 
-Every push and pull request runs backend Ruff checks and tests, then frontend tests and a production build. The optional SSH deployment runs only for `main` when the repository variable `DEPLOY_ENABLED` is set to `true`; configure the `DEPLOY_HOST`, `DEPLOY_USER`, and `DEPLOY_SSH_KEY` repository secrets as well. The remote host must have the repository checked out at `/opt/codejudge`, a private `.env`, and Docker Compose available. This workflow deploys the default Compose stack, applies migrations, and runs the idempotent seed script. For a deployment using `docker-compose.prod.yml` and externally managed services, adapt the workflow commands to select that Compose file and preserve the separate worker/Beat deployment.
+Pull requests and pushes to `main` run backend checks, frontend checks, and a full-stack sandbox job in parallel. Deployment requires all three to pass. The optional SSH deployment runs only for `main` when the repository variable `DEPLOY_ENABLED` is set to `true`; configure the `DEPLOY_HOST`, `DEPLOY_USER`, and `DEPLOY_SSH_KEY` repository secrets as well. The remote host must have the repository checked out at `/opt/codejudge`, a private `.env`, and Docker Compose available. This workflow deploys the default Compose stack, applies migrations, and runs the idempotent seed script. For a deployment using `docker-compose.prod.yml` and externally managed services, adapt the workflow commands to select that Compose file and preserve the separate worker/Beat deployment.

@@ -5,6 +5,8 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-codejudge}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
     ports:
       - "127.0.0.1:5432:5432"
     healthcheck:
@@ -101,6 +103,10 @@ services:
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
       MAX_PARALLEL_CONTAINERS: ${MAX_PARALLEL_CONTAINERS:-8}
       WORKER_HOST_ID: ${WORKER_HOST_ID:-codejudge-worker}
+      SANDBOX_CPUS: ${SANDBOX_CPUS:-1}
+      SANDBOX_RUNTIME: ${SANDBOX_RUNTIME:-}
+      COMPILE_MEMORY_MB: ${COMPILE_MEMORY_MB:-512}
+      STOP_ON_FIRST_FAIL: ${STOP_ON_FIRST_FAIL:-true}
       BATCH_MAX_ITEMS: ${BATCH_MAX_ITEMS:-500}
       BATCH_STALE_PENDING_SECONDS: ${BATCH_STALE_PENDING_SECONDS:-120}
       DB_POOL_SIZE: ${DB_POOL_SIZE:-10}
@@ -139,4 +145,5 @@ services:
       - "11434"
 
 volumes:
+  postgres_data:
   ollama_data:

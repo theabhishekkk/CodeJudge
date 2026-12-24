@@ -2,55 +2,89 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  validate:
+  backend:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - run: pip install -e 'backend[dev]'
+      - name: Lint
+        run: make lint
+      - name: Unit tests
+        run: make test
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
-      - name: Install backend deps
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npm audit --audit-level=high
+
+  end-to-end:
+    name: Sandboxes and full stack
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - run: pip install -e 'backend[dev]'
+      - name: Build sandbox images
+        run: make images
+      - name: Sandbox and recovery tests
+        run: make test-docker
+      - name: Start the full stack
         run: |
-          cd backend
-          python -m pip install -U pip
-          pip install -e .
-      - name: Backend lint
-        run: |
-          cd backend
-          ruff check .
-      - name: Unit tests
-        run: |
-          cd backend
-          pytest -q
-      - name: Install frontend deps
-        run: |
-          cd frontend
-          npm ci
-      - name: Frontend tests
-        run: |
-          cd frontend
-          npm test
-      - name: Frontend build
-        run: |
-          cd frontend
-          npm run build
-      - name: Deploy
-        if: github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
-        uses: appleboy/ssh-action@v1.0.0
+          cp .env.example .env
+          make up migrate seed
+          docker compose --profile worker up -d --build worker beat
+      - name: Smoke test six languages and every verdict
+        run: make smoke
+      - name: Service logs
+        if: failure()
+        run: docker compose --profile worker logs --tail 200
+
+  deploy:
+    needs: [backend, frontend, end-to-end]
+    if: github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: appleboy/ssh-action@v1.0.0
         with:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
           script: |
+            set -e
             cd /opt/codejudge
             git pull --ff-only
             docker compose build api frontend
