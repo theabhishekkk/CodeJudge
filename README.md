@@ -4,22 +4,37 @@
 
 CodeJudge is a self-hostable online judge and evaluation harness for AI-generated code. Submit one solution or a full experiment batch; each test runs in a fresh, resource-limited Docker sandbox—not in the API process.
 
+[![CI](https://github.com/theabhishekkk/CodeJudge/actions/workflows/ci.yml/badge.svg)](https://github.com/theabhishekkk/CodeJudge/actions/workflows/ci.yml)
+
 ![Python 3.11](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/UI-React-61DAFB?logo=react&logoColor=black)
 ![Docker](https://img.shields.io/badge/Execution-Docker-2496ED?logo=docker&logoColor=white)
 
-**Python 3 · C++17 · JavaScript · Java · Go · Rust · AC / WA / RE / TLE / MLE · batch runs**
+**Python 3 · C++17 · JavaScript · Java · Go · Rust · AC / WA / CE / RE / TLE / MLE · batch runs · pass@k model comparison**
+
+![Live batch results](docs/screenshots/batch.png)
 
 ### Built for safe grading and useful results
 
 | Run safely | Test at scale | Understand outcomes |
 |---|---|---|
-| Network-isolated containers with CPU, memory, process, and filesystem limits | Submit files, JSONL, JSON, or CSV; track live batch progress | Inspect verdicts and per-test resource metrics, export results, and compare model runs |
+| Network-isolated containers with CPU, memory, process, and filesystem limits | Submit files, JSONL, JSON, or CSV; track live batch progress | Inspect verdicts and per-test resource metrics, export results, and rank models by pass rate and pass@k |
 
-Use the built-in A+B demo to exercise all five verdicts. For the system design and deployment model, see [Architecture](docs/ARCHITECTURE.md) and [Deployment](docs/DEPLOYMENT.md). Planning to host CodeJudge? Start with the deployment guide—it explains why sandbox workers should run separately from the public-facing API.
+<details>
+<summary>More screenshots</summary>
 
-**Verdicts:** Accepted (`AC`), Wrong Answer (`WA`), Runtime Error (`RE`), Time Limit Exceeded (`TLE`), and Memory Limit Exceeded (`MLE`).
+| Solve a problem | Inspect a submission |
+|---|---|
+| ![Problem page](docs/screenshots/problem.png) | ![Submission result](docs/screenshots/submission.png) |
+| **Compare models** | **Dashboard** |
+| ![Model comparison](docs/screenshots/models.png) | ![Dashboard](docs/screenshots/dashboard.png) |
+
+</details>
+
+Use the built-in A+B demo to exercise five verdicts, or run `make smoke` to check six languages and all six verdicts against a running stack. For the system design and deployment model, see [Architecture](docs/ARCHITECTURE.md) and [Deployment](docs/DEPLOYMENT.md). Planning to host CodeJudge? Start with the deployment guide—it explains why sandbox workers should run separately from the public-facing API.
+
+**Verdicts:** Accepted (`AC`), Wrong Answer (`WA`), Compile Error (`CE`), Runtime Error (`RE`), Time Limit Exceeded (`TLE`), and Memory Limit Exceeded (`MLE`).
 
 ## Architecture
 
@@ -31,13 +46,14 @@ FastAPI ─── PostgreSQL
    │           ▲
    ├── Redis   │
    ▼           │
-RabbitMQ → Celery worker → fresh Docker sandbox per test
+RabbitMQ → Celery worker → compile once → fresh Docker sandbox per test
 ```
 
 - **FastAPI** handles authentication, problems, single and batch submission requests, history, and statistics.
 - **PostgreSQL** stores users, problems, test cases, batches, submissions, and per-test metrics.
 - **RabbitMQ and Celery** provide asynchronous grading on the priority-enabled `codejudge` queue.
 - **Redis** is used as the Celery result backend, for per-host sandbox capacity leases, worker heartbeats, and recovery coordination.
+- **Compiled languages** (C++, Java, Go, Rust) are built once per submission in a separate container with its own limits. Every test then mounts that build read-only, so compiler time and memory never count against a solution.
 - **Docker** runs each untrusted solution in a short-lived, resource-limited container with networking disabled.
 - **Celery Beat** periodically recovers stale queued work and finalizes batches after worker loss.
 - **React, TypeScript, and Vite** provide registration/login, problem solving, batch creation/history/live progress, submission polling/history, and the dashboard.
@@ -66,7 +82,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/DEPLOYMENT.md](docs/D
 - Docker Engine or Docker Desktop with the Compose plugin.
 - Bash (Linux, macOS, Git Bash, or WSL) for the `make images` target.
 - Python 3.11+ for a host-based worker and backend development.
-- Node.js 20+ and npm for frontend development. The frontend container builds using Node 20.
+- Node.js 22.12+ and npm for frontend development. The frontend container builds using Node 22.
 - A Docker daemon accessible to the worker. Sandbox images must be built on each worker host.
 
 ### Start a local stack
@@ -111,7 +127,13 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/DEPLOYMENT.md](docs/D
    # Stop with Ctrl+C when finished.
    ```
 
-6. Open the application at <http://localhost:5173>. The API is at <http://localhost:8000>; interactive API documentation is at <http://localhost:8000/docs>. API health is available at <http://localhost:8000/api/health>.
+6. Optionally verify the whole pipeline (six languages, every verdict). It signs in with `ADMIN_EMAIL`/`ADMIN_PASSWORD` from the environment, or the example defaults:
+
+   ```bash
+   make smoke
+   ```
+
+7. Open the application at <http://localhost:5173>. The API is at <http://localhost:8000>; interactive API documentation is at <http://localhost:8000/docs>. API health is available at <http://localhost:8000/api/health>.
 
 `make migrate` and `make seed` execute inside the running API container; the host does not need Alembic or database client packages for those commands.
 
@@ -143,11 +165,12 @@ Vite listens on <http://localhost:5173> and uses `VITE_API_URL`, defaulting to `
 1. Register at `/register` or sign in at `/login`.
 2. Choose a challenge from `/problems`, then open a problem such as `/problem/1`.
 3. Select any supported language, edit its starter code, and submit. Every problem can be solved in Python 3, C++17, JavaScript, Java, Go, or Rust.
-4. The submission page polls every second until grading completes. It displays the verdict, wall/CPU time, peak memory, and per-test metrics without revealing hidden inputs or expected outputs.
+4. The submission page polls every second until grading completes. It displays the verdict, wall/CPU time, peak memory, per-test metrics, and your submitted code, without revealing hidden inputs or expected outputs. Compiler messages are shown for `CE`; a program's stderr is shown for `RE` only when a public sample failed. In the editor, Tab indents and Ctrl+Enter submits.
 5. Review history at `/submissions` and runtime, memory, pass-rate, and verdict statistics at `/dashboard`.
    The dashboard highlights overall pass rate, accepted submissions, runtime and memory summaries, recent submissions, and verdict distribution.
-   Open `/verdict-guide` for the full meanings of `AC`, `WA`, `RE`, `TLE`, and `MLE`.
+   Open `/verdict-guide` for the full meanings of `AC`, `WA`, `CE`, `RE`, `TLE`, and `MLE`.
 6. Create a batch at `/batch`, then monitor it at `/batches` or `/batch/{id}`. The batch page accepts source files, JSONL, JSON, or CSV; it validates and previews rows before submission. The seeded A+B problem can be used with the 120-sample demo button to exercise correct, wrong, runtime-error, timeout, and memory-limit verdicts.
+7. Compare models at `/models`. Every graded submission with a model name counts; the table shows pass rate, pass@1/5/10, verdict mix, and median accepted time. pass@k is averaged over problems with at least k samples.
 
 The frontend stores the JWT access token in local storage and attaches it to authenticated API calls. Unauthorized responses sign the user out; API/network and rate-limit errors appear as notices.
 
@@ -317,10 +340,11 @@ Batch endpoints also support cancellation (`POST /api/batches/{id}/cancel`), re-
 | `POST /api/batches/{id}/cancel` | Cancel pending rows; rows already running are allowed to finish |
 | `POST /api/batches/{id}/rerun-failed` | Create a new batch containing errored or non-AC completed items |
 | `GET /api/stats/summary?batch_id={id}` | Return regular statistics scoped to an owned batch |
+| `GET /api/stats/models` | Compare your models by pass rate and pass@1/5/10; only `COMPLETED` submissions count |
 
 `GET /api/batches/{id}/items` accepts `limit` (1–100), `offset` (0 or higher), `verdict`, `status`, `problem_id`, `language_id`, `sort`, and `include_code`. Supported sort fields are `created_at`, `status`, `verdict`, `problem_id`, `language_id`, `wall_ms`, and `memory_kb`; prefix a field with `-` for descending order (for example `sort=-wall_ms`). `include_code` defaults to false. CSV export includes submission identifiers, model/sample metadata, repeat index, verdict/status, resource measurements, timestamps, and bounded error detail; it does not export source code or hidden test inputs.
 
-Batch status is `RUNNING`, `COMPLETED`, or `CANCELLED`. Submission status is `PENDING`, `RUNNING`, `COMPLETED`, `ERROR`, or `CANCELLED`. A completed submission has a verdict such as `AC`, `WA`, `RE`, `TLE`, or `MLE`. Poll the batch summary and items endpoint rather than relying on Celery task result IDs.
+Batch status is `RUNNING`, `COMPLETED`, or `CANCELLED`. Submission status is `PENDING`, `RUNNING`, `COMPLETED`, `ERROR`, or `CANCELLED`. A completed submission has a verdict: `AC`, `WA`, `CE`, `RE`, `TLE`, or `MLE`. Poll the batch summary and items endpoint rather than relying on Celery task result IDs.
 
 Creation validation checks every problem/language/source row before insertion. It also checks the configured batch size, per-user rate limit, and active-submission limit. Typical errors are HTTP 401 for missing/invalid authentication, 403 for a resource not owned by the caller, 404 for a missing batch/problem, 422 for invalid request data, 429 for rate/active-submission limits, and 503 if Redis-backed rate limiting is unavailable. A 429 response may include `Retry-After`.
 
@@ -338,7 +362,7 @@ curl -sS -X POST "http://localhost:8000/api/batches/$BATCH_ID/rerun-failed" \
 
 ## Seed data and research scripts
 
-`make seed` creates the admin account using `ADMIN_EMAIL` and `ADMIN_PASSWORD` if it does not exist, then seeds 43 problems with public samples and hidden test cases. Set these variables in `.env` before seeding if you need different credentials. Seed is safe to rerun: existing users, problems, and test cases are retained; missing problems and test cases are added.
+`make seed` creates the admin account using `ADMIN_EMAIL` and `ADMIN_PASSWORD` if it does not exist, then seeds 43 problems with public samples and hidden test cases. Set these variables in `.env` before seeding if you need different credentials. Expected outputs are checked against the reference solutions in `backend/scripts/reference_solutions.py`, which also generate larger hidden tests. Seed is safe to rerun: existing users, problems, and test cases are retained; missing problems and test cases are added.
 
 The scripts under `scripts/` authenticate, submit batch workloads, poll them to completion, export result CSV, and calculate per-model metrics. Set credentials in the environment rather than passing them on a shared command line:
 
@@ -371,9 +395,10 @@ Copy `.env.example` to `.env` for local Compose runs. Keep `.env` private and ne
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | `codejudge`, `postgres`, `postgres` | Compose PostgreSQL database and user configuration |
 | `BROKER_URL` | local RabbitMQ URL | Celery/RabbitMQ broker connection |
 | `REDIS_URL` | `redis://localhost:6379/0` | Redis result backend, rate-limit, worker heartbeat, and capacity lease connection |
-| `JWT_SECRET` | development placeholder | Signing key for access tokens; replace with a long random secret outside local development |
+| `JWT_SECRET` | development placeholder | Signing key for access tokens; with `APP_ENV=prod` the API refuses to start unless this is a non-default value of at least 32 characters |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `60` | Access-token lifetime |
-| `RATE_LIMIT_PER_MINUTE` | `60` | General API rate limit |
+| `RATE_LIMIT_PER_MINUTE` | `60` | Single submissions per user per minute |
+| `LOGIN_RATE_LIMIT_PER_MINUTE` | `10` | Sign-in attempts per client address and account per minute |
 | `BATCH_MAX_ITEMS` | `500` | Maximum expanded submissions in one batch |
 | `BATCH_RATE_PER_HOUR` | `20` | Batch creation limit per user per hour |
 | `MAX_ACTIVE_SUBMISSIONS_PER_USER` | `1000` | Maximum pending plus running submissions for each user |
@@ -390,6 +415,8 @@ Copy `.env.example` to `.env` for local Compose runs. Keep `.env` private and ne
 | `WORKER_HOST_ID` | Hostname | Redis capacity-lease scope: same value for workers on one physical host, distinct value across hosts |
 | `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | `10` / `20` | SQLAlchemy connection pool sizing per process |
 | `SANDBOX_WORKDIR` | `~/.cache/codejudge` | User-writable host/worker directory shared with sandbox containers |
+| `SANDBOX_CPUS` | `1` | CPU limit for each sandbox container |
+| `COMPILE_MEMORY_MB` | `512` | Memory limit for the compile container |
 | `SANDBOX_RUNTIME` | Empty | Optional Docker runtime name (must be installed on every worker host) |
 | `STOP_ON_FIRST_FAIL` | `true` | Stop a submission after its first failed test |
 | `FRONTEND_ORIGIN`, `CORS_ALLOW_ORIGINS` | `http://localhost:5173` | Browser origin and allowed CORS origins |
@@ -409,14 +436,14 @@ make lint
 make frontend
 ```
 
-The backend's default test command excludes Docker-marked tests. To run real container tests, first build both sandbox images and ensure the test process can reach the Docker daemon:
+The backend's default test command excludes Docker-marked tests. To run real container tests, first build the sandbox images and ensure the test process can reach the Docker daemon:
 
 ```bash
 make images
 make test-docker
 ```
 
-Docker integration tests exercise AC, WA, RE, TLE, and MLE verdicts, plus recovery and orphan-sandbox cleanup after a worker container is killed. The frontend unit tests use Vitest:
+Docker integration tests grade every language at the seeded limits, exercise every verdict, and attack the sandbox (planted links, forged reports, network access). They also cover recovery and orphan-sandbox cleanup after a worker container is killed. Time limits are sensitive to a heavily loaded host, so run them on their own. The frontend unit tests use Vitest:
 
 ```bash
 cd frontend
@@ -438,10 +465,12 @@ make seed
 ## Security and limitations
 
 - Never execute submitted code on the API host or in the API process. Only sandbox containers execute solutions.
-- Sandboxes have networking disabled and are configured with memory, CPU, PID, filesystem, and process limits. Expected outputs are compared outside the sandbox.
+- Sandboxes have networking disabled and are configured with memory, CPU, PID, filesystem, and process limits. Expected outputs are compared outside the sandbox. Report files are created by the worker in a directory the submission cannot modify, and the worker never follows links when reading them.
+- The time limit applies to CPU time, so a busy host does not fail a correct solution. Elapsed time is capped separately at three times the limit plus one second, which stops programs that sleep or block.
 - Hidden tests remain in the database/worker and are not returned by API endpoints.
 - Docker shares the host kernel. For stronger isolation, consider a supported runtime such as gVisor or a microVM design such as Firecracker.
-- Wall-clock measurements include sandbox/container overhead and vary by machine; use repeats and report medians.
+- Wall-clock measurements vary with machine load; use repeats and report medians. Reported memory has a floor of about 10 MB, inherited from the sandbox runner.
+- Each test starts its own container, which usually takes longer than the program itself. Throughput therefore depends mostly on container start-up time.
 - Python 3, C++17, JavaScript (Node.js 22), Java 21, Go 1.24, and Rust are supported. Each language has a dedicated sandbox image; build all six images on every worker host with `make images`.
 
 ## Deployment and upgrades
@@ -478,6 +507,18 @@ On each separate trusted worker host, build all six sandbox images and install t
 
 ### Upgrade an existing deployment
 
+**From a version without the `postgres_data` volume:** PostgreSQL data used to live in an anonymous volume that `docker compose down` orphaned. Copy it into the named volume *before* starting the new version:
+
+```bash
+docker compose stop
+OLD=$(docker inspect "$(docker compose ps -aq postgres)" \
+  --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}')
+docker volume create codejudge_postgres_data   # <compose project name>_postgres_data
+docker run --rm -v "$OLD":/from:ro -v codejudge_postgres_data:/to postgres:16-alpine cp -a /from/. /to/
+```
+
+Sandbox images are now tagged `:2`. Run `make images` on every worker host and upgrade workers together with the API. Submissions that fail to compile now get `CE` instead of `RE`.
+
 Back up PostgreSQL and stop producers/consumers before performing the one-time priority-queue change. First inspect the `codejudge` queue and confirm it is drained. Deleting a non-empty queue discards its broker messages (the database retains rows, which the recovery sweeper can later republish):
 
 ```bash
@@ -496,7 +537,7 @@ The queue deletion is only needed when upgrading an existing queue that was decl
 
 The easiest way to check service state is `docker compose ps`; API and frontend health checks should be healthy. Confirm the API responds at `/api/health`, the worker consumes the `codejudge` queue, and Beat is running once. For full deployment guidance and capacity trade-offs, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-GitHub Actions runs backend lint/tests and frontend tests/builds on pushes and pull requests. Optional SSH deployment from `main` requires the repository variable `DEPLOY_ENABLED=true` and the `DEPLOY_HOST`, `DEPLOY_USER`, and `DEPLOY_SSH_KEY` secrets; see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) before enabling it.
+GitHub Actions runs backend lint/tests, frontend tests/build/audit, and a full-stack job that builds every sandbox image, runs the sandbox tests, and smoke-tests the Compose stack. Optional SSH deployment from `main` requires the repository variable `DEPLOY_ENABLED=true` and the `DEPLOY_HOST`, `DEPLOY_USER`, and `DEPLOY_SSH_KEY` secrets; see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) before enabling it.
 
 ## Windows & WSL2 Troubleshooting
 
@@ -504,7 +545,7 @@ GitHub Actions runs backend lint/tests and frontend tests/builds on pushes and p
 - **Resource constraints:** On machines with 8 GB RAM or less, set `MAX_PARALLEL_CONTAINERS=1` in `.env` and start the host worker with `WORKER_CONCURRENCY=1`. Limiting both concurrent sandboxes and worker tasks helps prevent out-of-memory kills and swap-induced Time Limit Exceeded (TLE) verdicts.
 - **Host worker workspace:** The host worker must be able to create submission directories in `SANDBOX_WORKDIR`. The host worker defaults to the user-owned `$HOME/.cache/codejudge`; avoid using a root-owned `/tmp/codejudge` directory created by Docker.
 
-To rebuild both sandbox images and restart the local services with those resource settings:
+To rebuild the sandbox images and restart the local services with those resource settings:
 
 ```bash
 # Set these values in .env before starting the worker:
@@ -527,4 +568,4 @@ chmod 700 "$SANDBOX_WORKDIR"
 make worker WORKER_POOL=threads WORKER_CONCURRENCY=1
 ```
 
-`make up` already starts Compose services in detached mode and waits for health checks; do not append `-d` to the Make command. `make worker` loads the repository-root `.env` before starting Celery, so the host worker uses the same workspace and capacity settings as Compose even though it runs from `backend/`. The worker command runs in the foreground; keep that terminal open and stop it with Ctrl+C. `docker compose down` preserves named database volumes; do not add `-v` unless you intend to delete persisted data.
+`make up` already starts Compose services in detached mode and waits for health checks; do not append `-d` to the Make command. `make worker` loads the repository-root `.env` before starting Celery, so the host worker uses the same workspace and capacity settings as Compose even though it runs from `backend/`. The worker command runs in the foreground; keep that terminal open and stop it with Ctrl+C. `docker compose down` keeps the `postgres_data` volume; do not add `-v` unless you intend to delete persisted data.

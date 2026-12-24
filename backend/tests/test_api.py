@@ -3,8 +3,11 @@ from __future__ import annotations
 import os
 import json
 
+import pytest
 from pytest import MonkeyPatch
+from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
 os.environ.setdefault("DATABASE_URL", "sqlite:///./test.db")
 if os.path.exists("test.db"):
@@ -14,8 +17,11 @@ from fastapi.testclient import TestClient
 
 from codejudge.api.main import app
 from codejudge.api.routers import ai as ai_router
+from codejudge.api.routers import auth as auth_router
+from codejudge.api.schemas import RegisterRequest
+from codejudge.api.security import create_access_token
 from codejudge.core.db import Base, engine
-from codejudge.core.models import Problem, TestCase as TestCaseModel
+from codejudge.core.models import Problem, Submission, TestCase as TestCaseModel, User
 from codejudge.worker.celery_app import celery_app
 
 Base.metadata.create_all(bind=engine)
@@ -67,7 +73,8 @@ def test_register_login_and_submit(monkeypatch: MonkeyPatch) -> None:
     details = client.get(f"/submissions/{submit.json()['id']}", headers=headers)
     assert details.status_code == 200
     assert "expected_output" not in details.text
-    assert "input" not in details.text
+    assert details.json()["source_code"] == "print(sum(map(int, input().split())))"
+    assert details.json()["test_results"] == []
 
     summary = client.get("/api/stats/summary", headers=headers)
     assert summary.status_code == 200
@@ -236,3 +243,101 @@ def test_submission_rejects_invalid_utf8_source() -> None:
 
     assert response.status_code == 422
     assert "input" not in response.json()["detail"][0]
+
+
+def _register(email: str) -> dict[str, str]:
+    response = client.post("/api/auth/register", json={"email": email, "password": "secret123"})
+    assert response.status_code == 200, response.text
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
+def test_registration_normalizes_email_and_rejects_bad_credentials() -> None:
+    _register("Mixed.Case@Example.com")
+
+    duplicate = client.post(
+        "/api/auth/register", json={"email": "mixed.case@example.COM", "password": "secret123"}
+    )
+    assert duplicate.status_code == 400
+    for payload in (
+        {"email": "not-an-email", "password": "secret123"},
+        {"email": "long@example.com", "password": "x" * 73},
+        {"email": "nul\x00@example.com", "password": "secret123"},
+    ):
+        assert client.post("/api/auth/register", json=payload).status_code == 422
+    login = client.post(
+        "/api/auth/login", json={"email": "MIXED.case@example.com", "password": "secret123"}
+    )
+    assert login.status_code == 200
+
+
+def test_login_is_rate_limited_per_account() -> None:
+    _register("throttled@example.com")
+    bad = {"email": "throttled@example.com", "password": "wrong-password"}
+    limit = auth_router.settings.LOGIN_RATE_LIMIT_PER_MINUTE
+
+    assert [client.post("/api/auth/login", json=bad).status_code for _ in range(limit)] == [401] * limit
+    blocked = client.post("/api/auth/login", json=bad)
+    assert blocked.status_code == 429
+    assert int(blocked.headers["Retry-After"]) > 0
+
+
+def test_first_user_is_not_promoted_in_production(monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setattr(auth_router.settings, "APP_ENV", "prod")
+    test_engine = create_engine("sqlite://", poolclass=StaticPool)
+    Base.metadata.create_all(test_engine)
+    with Session(test_engine) as db:
+        auth_router.register(RegisterRequest(email="first@example.com", password="secret123"), db)
+        assert db.query(User).one().role == "user"
+
+
+def test_submission_rejects_text_postgres_cannot_store() -> None:
+    headers = _register("nul-source@example.com")
+    for extra in ({"source_code": "a\x00b"}, {"model_name": "m" * 256}, {"sample_id": "\x00"}):
+        payload = {"problem_id": 1, "source_code": "print(1)", **extra}
+        assert client.post("/api/submissions", headers=headers, json=payload).status_code == 422
+
+
+def test_problem_creation_requires_gradable_tests() -> None:
+    with Session(engine) as db:
+        db.add(User(email="problem-admin@example.com", password_hash="x", role="admin"))
+        db.commit()
+        admin = db.query(User).filter_by(email="problem-admin@example.com").one()
+        headers = {"Authorization": f"Bearer {create_access_token(admin.id)}"}
+    test = {"ordinal": 1, "input": "1", "expected_output": "1"}
+    base = {"title": "Echo", "statement": "Echo the input", "tests": [test]}
+
+    assert client.post("/api/problems", headers=headers, json=base).status_code == 200
+    for bad in ({"tests": []}, {"tests": [test, test]}, {"time_limit_ms": 0}, {"memory_limit_mb": 1}):
+        response = client.post("/api/problems", headers=headers, json={**base, **bad})
+        assert response.status_code == 422, bad
+
+
+def test_model_comparison_ranks_models_and_ignores_ungraded_work() -> None:
+    headers = _register("compare@example.com")
+    with Session(engine) as db:
+        user = db.query(User).filter_by(email="compare@example.com").one()
+        problem = Problem(title="Compare", statement="Compare")
+        db.add(problem)
+        db.flush()
+        rows = [("strong", "AC")] * 4 + [("strong", "WA")] + [("weak", "AC")] + [("weak", "CE")] * 3
+        db.add_all(
+            Submission(
+                user_id=user.id, problem_id=problem.id, source_code="x", model_name=model,
+                status="COMPLETED", verdict=verdict, max_time_ms=10,
+            )
+            for model, verdict in rows
+        )
+        for status in ("ERROR", "CANCELLED", "PENDING"):
+            db.add(Submission(user_id=user.id, problem_id=problem.id, source_code="x", model_name="weak", status=status))
+        db.commit()
+
+    models = client.get("/api/stats/models", headers=headers).json()
+
+    assert [(row["model_name"], row["total"], row["pass_rate"]) for row in models] == [
+        ("strong", 5, 80.0),
+        ("weak", 4, 25.0),
+    ]
+    assert models[0]["pass_at"] == {"1": pytest.approx(80.0), "5": 100.0, "10": None}
+    assert models[1]["pass_at"] == {"1": pytest.approx(25.0), "5": None, "10": None}
+    assert models[1]["verdicts"] == {"AC": 1, "CE": 3}
+    assert client.get("/api/stats/models", headers=_register("nobody@example.com")).json() == []

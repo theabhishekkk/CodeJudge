@@ -26,7 +26,7 @@ const configuredMaxItems = Number(import.meta.env.VITE_BATCH_MAX_ITEMS || 500);
 const BATCH_MAX_ITEMS = Number.isFinite(configuredMaxItems) && configuredMaxItems > 0
   ? configuredMaxItems
   : 500;
-const VERDICTS = ['AC', 'WA', 'RE', 'TLE', 'MLE'];
+const VERDICTS = ['AC', 'WA', 'CE', 'RE', 'TLE', 'MLE'];
 const STATUSES = ['PENDING', 'RUNNING', 'COMPLETED', 'ERROR', 'CANCELLED'];
 
 function BatchTitle({ eyebrow, title }: { eyebrow: string; title: string }) {
@@ -34,9 +34,9 @@ function BatchTitle({ eyebrow, title }: { eyebrow: string; title: string }) {
 }
 
 function BatchBadge({ value }: { value: string | null | undefined }) {
-  const label = value || 'PENDING';
+  const label = value || '—';
   const tone = label === 'AC' ? 'success'
-    : label === 'WA' || label === 'RE' || label === 'ERROR' ? 'danger'
+    : ['WA', 'RE', 'CE', 'ERROR'].includes(label) ? 'danger'
       : label === 'TLE' || label === 'MLE' ? 'warning' : 'neutral';
   return <span className={`badge badge-${tone}`}>{label}</span>;
 }
@@ -164,8 +164,8 @@ export function BatchCreatePage() {
   }
 
   function loadDemo() {
-    if (!problems.length) return;
-    const problemId = problems[0].id;
+    if (!templateProblem) return;
+    const problemId = templateProblem.id;
     setMode('files');
     setFileProblemId(String(problemId));
     setItems(createDemoBatch(problemId));
@@ -263,7 +263,7 @@ export function BatchCreatePage() {
                 }}
               />
             </div>
-            <button className="button button-quiet demo-button" onClick={loadDemo} disabled={!problems.length}>
+            <button className="button button-quiet demo-button" onClick={loadDemo} disabled={!templateProblem}>
               Load demo batch (120 samples)
             </button>
           </div>
@@ -460,9 +460,7 @@ export function BatchLivePage() {
   const [actionInFlight, setActionInFlight] = useState(false);
   const [demoRows, setDemoRows] = useState<BatchItem[]>([]);
   const active = Boolean(
-    summary
-    && summary.status === 'RUNNING'
-    && ((summary.counts.PENDING ?? 0) + (summary.counts.RUNNING ?? 0) > 0),
+    summary?.status === 'RUNNING',
   );
   const isDemo = Boolean(summary?.name?.startsWith('Demo'));
 
@@ -482,8 +480,7 @@ export function BatchLivePage() {
         if (cancelled) return;
         setSummary(next);
         setError('');
-        const hasActiveItems = (next.counts.PENDING ?? 0) + (next.counts.RUNNING ?? 0) > 0;
-        if (next.status === 'RUNNING' && hasActiveItems) timeout = setTimeout(poll, 1000);
+        if (next.status === 'RUNNING') timeout = setTimeout(poll, 1000);
       } catch (cause) {
         if (!cancelled) {
           setError(getErrorMessage(cause));

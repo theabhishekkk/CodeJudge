@@ -22,8 +22,9 @@ flowchart LR
 1. The API authenticates the user, checks ownership and limits, and stores each submission before publishing its Celery task.
 2. Single submissions use priority 5; batch submissions use priority 1. The durable `codejudge` queue is declared with maximum priority 10.
 3. A worker atomically marks a pending submission as running, acquires a Redis worker lease, creates its work directory, and loads the problem test cases.
-4. Each test runs in a fresh container with networking disabled and resource limits applied. Expected output stays outside the container.
-5. Results and resource measurements are persisted in PostgreSQL; the worker finalizes the submission and releases its leases.
+4. Compiled languages are built once in a separate container with its own CPU, memory, and time limits. A compiler failure ends the submission with `CE`.
+5. Each test runs in a fresh container with networking disabled and resource limits applied. Expected output stays outside the container, and the build is mounted read-only.
+6. Results and resource measurements are persisted in PostgreSQL; the worker finalizes the submission and releases its leases.
 
 ## Batch data and API
 
@@ -36,7 +37,7 @@ Batch requests are fully validated before rows are committed. A batch and all of
 - `WORKER_CONCURRENCY` bounds task processes/threads per worker.
 - `MAX_PARALLEL_CONTAINERS` independently caps sandboxes for a physical host. A process-local semaphore combines with renewable Redis leases, scoped by `WORKER_HOST_ID`, so worker replicas on one host share the same limit.
 - Worker leases/heartbeats and `task_acks_late` / `task_reject_on_worker_lost` support recovery after abrupt worker loss.
-- The single Celery Beat service invokes the sweeper every 60 seconds. It republishes pending work older than `BATCH_STALE_PENDING_SECONDS` (120 seconds by default), marks a running submission without a live worker lease as an error after ten minutes, removes orphan sandboxes, and finalizes batches without active work.
+- The single Celery Beat service invokes the sweeper every 60 seconds. It republishes pending work older than `BATCH_STALE_PENDING_SECONDS` (120 seconds by default), marks a running submission without a live worker lease as an error after ten minutes, removes orphan sandboxes, and finalizes batches without active work. Normally the worker that finishes the last submission closes the batch immediately.
 - The worker sweeper uses a Redis lock so accidental overlapping invocations do not perform duplicate recovery.
 
 The batch request limit, per-user rate limit, active-submission limit, request body size, worker concurrency, host container capacity, and database connection pool are environment-configurable. See [DEPLOYMENT.md](DEPLOYMENT.md) for variable meanings and capacity guidance.

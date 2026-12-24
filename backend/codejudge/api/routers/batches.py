@@ -24,7 +24,7 @@ from codejudge.core.models import Batch, Problem, RunResult, Submission, User
 from codejudge.worker.celery_app import celery_app
 
 from ..deps import get_current_user
-from ..schemas import BatchCreateRequest, BatchResponse
+from ..schemas import BatchCreateRequest, BatchResponse, is_storable_text
 
 router = APIRouter(prefix="/batches", tags=["batches"])
 settings = get_settings()
@@ -96,7 +96,7 @@ def _validate_items(payload: BatchCreateRequest, db: Session) -> tuple[list[dict
 
         item: dict[str, Any] = {"index": index}
         problem_id = raw_item.get("problem_id")
-        if isinstance(problem_id, bool) or not isinstance(problem_id, int) or problem_id < 1:
+        if isinstance(problem_id, bool) or not isinstance(problem_id, int) or not 1 <= problem_id < 2**31:
             errors.append({"index": index, "field": "problem_id", "message": "Must be a positive integer"})
         else:
             item["problem_id"] = problem_id
@@ -111,18 +111,20 @@ def _validate_items(payload: BatchCreateRequest, db: Session) -> tuple[list[dict
         source_code = raw_item.get("source_code")
         if not isinstance(source_code, str) or not source_code:
             errors.append({"index": index, "field": "source_code", "message": "Must be a non-empty string"})
+        elif not is_storable_text(source_code):
+            errors.append(
+                {"index": index, "field": "source_code", "message": "Must be valid UTF-8 without NUL characters"}
+            )
         else:
-            try:
-                source_bytes = len(source_code.encode("utf-8"))
-            except UnicodeEncodeError:
-                source_bytes = SOURCE_MAX_BYTES + 1
-            if source_bytes > SOURCE_MAX_BYTES:
+            if len(source_code.encode("utf-8")) > SOURCE_MAX_BYTES:
                 errors.append({"index": index, "field": "source_code", "message": "Must not exceed 64 KB"})
             else:
                 item["source_code"] = source_code
 
         sample_id = raw_item.get("sample_id")
-        if sample_id is not None and (not isinstance(sample_id, str) or len(sample_id) > 255):
+        if sample_id is not None and (
+            not isinstance(sample_id, str) or len(sample_id) > 255 or not is_storable_text(sample_id)
+        ):
             errors.append({"index": index, "field": "sample_id", "message": "Must be a string of at most 255 characters"})
         else:
             item["sample_id"] = sample_id
@@ -504,7 +506,11 @@ def get_batch_items(
     if sort_key not in sort_columns:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Unsupported sort field")
     sort_column = sort_columns[sort_key]
-    query = query.order_by(sort_column.desc() if sort_desc else sort_column.asc())
+    # Batch rows share one created_at, so the id tiebreaker is what keeps pages disjoint.
+    query = query.order_by(
+        (sort_column.desc() if sort_desc else sort_column.asc()).nulls_last(),
+        Submission.id,
+    )
     total = query.count()
     rows = query.offset(offset).limit(limit).all()
 

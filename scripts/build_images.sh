@@ -1,9 +1,17 @@
 #!/usr/bin/env bash
+# Build the sandbox images. Usage: build_images.sh [python cpp javascript java go rust]
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-docker build -t codejudge-py:1 -f "$ROOT/sandbox/Dockerfile.python" "$ROOT"
-docker build -t codejudge-cpp:1 -f "$ROOT/sandbox/Dockerfile.cpp" "$ROOT"
-docker build -t codejudge-js:1 -f "$ROOT/sandbox/Dockerfile.javascript" "$ROOT"
-docker build -t codejudge-java:1 -f "$ROOT/sandbox/Dockerfile.java" "$ROOT"
-docker build -t codejudge-go:1 -f "$ROOT/sandbox/Dockerfile.go" "$ROOT"
-docker build -t codejudge-rust:1 -f "$ROOT/sandbox/Dockerfile.rust" "$ROOT"
+declare -A TAGS=([python]=py [cpp]=cpp [javascript]=js [java]=java [go]=go [rust]=rust)
+if [ "$#" -eq 0 ]; then set -- python cpp javascript java go rust; fi
+
+pids=()
+for language in "$@"; do
+  tag="codejudge-${TAGS[$language]}:2"
+  { docker build --quiet -t "$tag" -f "$ROOT/sandbox/Dockerfile.$language" "$ROOT" >/dev/null \
+      && echo "built $tag"; } &
+  pids+=("$!")
+done
+status=0
+for pid in "${pids[@]}"; do wait "$pid" || status=1; done
+exit "$status"

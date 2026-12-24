@@ -1,20 +1,64 @@
 from __future__ import annotations
 
-from typing import Any, Optional
+import re
+from typing import Annotated, Any, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from codejudge.core.enums import Language
 
 
+BCRYPT_MAX_BYTES = 72
+_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+
+
+def is_storable_text(value: str) -> bool:
+    """PostgreSQL text columns accept neither NUL characters nor lone surrogates."""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return "\x00" not in value
+
+
+def _require_storable_text(value: str) -> str:
+    if not is_storable_text(value):
+        raise ValueError("Must be valid UTF-8 text without NUL characters")
+    return value
+
+
+Text = Annotated[str, AfterValidator(_require_storable_text)]
+Label = Annotated[Text, Field(max_length=255)]
+
+
 class RegisterRequest(BaseModel):
-    email: str = Field(..., min_length=3)
-    password: str = Field(..., min_length=6)
+    email: Text = Field(..., min_length=3, max_length=255)
+    password: Text = Field(..., min_length=6)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if not _EMAIL.fullmatch(normalized):
+            raise ValueError("Enter a valid email address")
+        return normalized
+
+    @field_validator("password")
+    @classmethod
+    def validate_password_length(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > BCRYPT_MAX_BYTES:
+            raise ValueError(f"Password must not exceed {BCRYPT_MAX_BYTES} bytes")
+        return value
 
 
 class LoginRequest(BaseModel):
-    email: str = Field(..., min_length=3)
-    password: str = Field(..., min_length=6)
+    email: Text = Field(..., min_length=3, max_length=255)
+    password: Text = Field(..., min_length=6)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        return value.strip().lower()
 
 
 class TokenResponse(BaseModel):
@@ -23,26 +67,33 @@ class TokenResponse(BaseModel):
 
 
 class ProblemCreateRequest(BaseModel):
-    title: str
-    statement: str
-    time_limit_ms: int = 2000
-    memory_limit_mb: int = 256
-    tests: list["TestCaseCreateRequest"] = []
+    title: Label = Field(..., min_length=1)
+    statement: Text = Field(..., min_length=1)
+    time_limit_ms: int = Field(default=2000, ge=100, le=30_000)
+    memory_limit_mb: int = Field(default=256, ge=32, le=2048)
+    tests: list["TestCaseCreateRequest"] = Field(..., min_length=1)
+
+    @model_validator(mode="after")
+    def validate_unique_ordinals(self) -> "ProblemCreateRequest":
+        ordinals = [test.ordinal for test in self.tests]
+        if len(ordinals) != len(set(ordinals)):
+            raise ValueError("Test ordinals must be unique")
+        return self
 
 
 class TestCaseCreateRequest(BaseModel):
-    ordinal: int
-    input: str
-    expected_output: str
+    ordinal: int = Field(ge=1, le=1_000_000)
+    input: Text
+    expected_output: Text
     is_hidden: bool = False
 
 
 class SubmissionCreateRequest(BaseModel):
     problem_id: int
     language_id: str = Language.PYTHON3.value
-    source_code: str = Field(..., min_length=1, max_length=65536)
-    model_name: Optional[str] = None
-    sample_id: Optional[str] = None
+    source_code: Text = Field(..., min_length=1, max_length=65536)
+    model_name: Optional[Label] = None
+    sample_id: Optional[Label] = None
 
     @field_validator("language_id")
     @classmethod
@@ -58,8 +109,8 @@ class SubmissionResponse(BaseModel):
 
 
 class BatchCreateRequest(BaseModel):
-    name: Optional[str] = Field(default=None, max_length=255)
-    model_name: Optional[str] = Field(default=None, max_length=255)
+    name: Optional[Label] = None
+    model_name: Optional[Label] = None
     repeats: int = Field(default=1, ge=1, le=10)
     items: list[Any] = Field(min_length=1)
 

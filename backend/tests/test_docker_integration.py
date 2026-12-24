@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Iterator, cast
+from typing import Any, Iterator, cast
 from uuid import uuid4
 
 import docker
@@ -25,14 +25,7 @@ def docker_client() -> Iterator[docker.DockerClient]:
     try:
         client = docker.from_env()
         client.ping()
-        for image in (
-            "codejudge-py:1",
-            "codejudge-cpp:1",
-            "codejudge-js:1",
-            "codejudge-java:1",
-            "codejudge-go:1",
-            "codejudge-rust:1",
-        ):
+        for image in sandbox.IMAGES.values():
             client.images.get(image)
     except (DockerException, ImageNotFound) as exc:
         if "client" in locals():
@@ -44,80 +37,70 @@ def docker_client() -> Iterator[docker.DockerClient]:
         client.close()
 
 
-@pytest.mark.docker
-@pytest.mark.parametrize(
-    ("case_id", "language", "source", "expected_verdict", "time_limit_ms", "memory_limit_mb"),
-    [
-        (1, "python3", "print(sum(map(int, input().split())))", "AC", 500, 128),
-        (2, "python3", "print(0)", "WA", 500, 128),
-        (3, "python3", "raise RuntimeError('demo')", "RE", 500, 128),
-        (4, "python3", "while True:\n    pass", "TLE", 500, 128),
-        (5, "python3", "data = bytearray(128 * 1024 * 1024)\nprint(0)", "MLE", 500, 32),
-        (
-            6,
-            "cpp17",
-            "#include <iostream>\nint main() { long long a, b; std::cin >> a >> b; std::cout << a + b << '\\n'; }",
-            "AC",
-            1000,
-            128,
-        ),
-        (7, "javascript", "const fs=require('fs'); const [a,b]=fs.readFileSync(0,'utf8').trim().split(/\\s+/).map(Number); console.log(a+b);", "AC", 1000, 128),
-        (8, "java", "import java.util.*; public class Main { public static void main(String[] args) { Scanner s = new Scanner(System.in); System.out.println(s.nextLong() + s.nextLong()); } }", "AC", 1000, 256),
-        (9, "go", "package main\nimport \"fmt\"\nfunc main(){ var a,b int; fmt.Scan(&a,&b); fmt.Println(a+b) }", "AC", 1000, 256),
-        (10, "rust", "use std::io::{self, Read}; fn main(){ let mut s=String::new(); io::stdin().read_to_string(&mut s).unwrap(); let v:Vec<i64>=s.split_whitespace().map(|x|x.parse().unwrap()).collect(); println!(\"{}\",v[0]+v[1]); }", "AC", 1000, 256),
-    ],
-)
-def test_sandbox_executes_demo_verdict_cases(
+class _Slot:
+    def mark_running(self) -> int:
+        return 1
+
+
+@contextmanager
+def _unlimited_slots(_redis_client: object, **_kwargs: object) -> Iterator[_Slot]:
+    yield _Slot()
+
+
+SOURCE_FILENAMES = {
+    "python3": "main.py",
+    "cpp17": "main.cpp",
+    "javascript": "main.js",
+    "java": "Main.java",
+    "go": "main.go",
+    "rust": "main.rs",
+}
+A_PLUS_B = {
+    "python3": "print(sum(map(int, input().split())))",
+    "cpp17": "#include <iostream>\nint main() { long long a, b; std::cin >> a >> b; std::cout << a + b << '\\n'; }",
+    "javascript": "const [a,b]=require('fs').readFileSync(0,'utf8').trim().split(/\\s+/).map(Number); console.log(a+b);",
+    "java": "import java.util.*; public class Main { public static void main(String[] args) { Scanner s = new Scanner(System.in); System.out.println(s.nextLong() + s.nextLong()); } }",
+    "go": "package main\nimport \"fmt\"\nfunc main(){ var a,b int; fmt.Scan(&a,&b); fmt.Println(a+b) }",
+    "rust": "use std::io::{self, Read}; fn main(){ let mut s=String::new(); io::stdin().read_to_string(&mut s).unwrap(); let v:Vec<i64>=s.split_whitespace().map(|x|x.parse().unwrap()).collect(); println!(\"{}\",v[0]+v[1]); }",
+}
+
+
+def _grade(
     docker_client: docker.DockerClient,
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    case_id: int,
+    workdir: Path,
     language: str,
     source: str,
-    expected_verdict: str,
-    time_limit_ms: int,
-    memory_limit_mb: int,
-) -> None:
-    class Slot:
-        live_count = 1
-
-        def mark_running(self) -> int:
-            return self.live_count
-
-    @contextmanager
-    def acquire(_redis_client: object, **_kwargs: object) -> Iterator[Slot]:
-        yield Slot()
-
-    class FakeRedis:
-        pass
-
-    monkeypatch.setattr(sandbox.container_semaphore, "acquire", acquire)
-    code_dir = tmp_path / "code"
+    *,
+    time_limit_ms: int = 1000,
+    memory_limit_mb: int = 128,
+) -> tuple[str, dict[str, Any]]:
+    """Compile and run one A+B test at the limits the seeded problems really use."""
+    monkeypatch.setattr(sandbox.container_semaphore, "acquire", _unlimited_slots)
+    workdir.chmod(0o755)
+    code_dir = workdir / "code"
     code_dir.mkdir()
-    filename = {
-        "python3": "main.py",
-        "cpp17": "main.cpp",
-        "javascript": "main.js",
-        "java": "Main.java",
-        "go": "main.go",
-        "rust": "main.rs",
-    }[language]
-    (code_dir / filename).write_text(source, encoding="utf-8")
-    (code_dir / filename).chmod(0o644)
-
+    source_path = code_dir / SOURCE_FILENAMES[language]
+    source_path.write_text(source, encoding="utf-8")
+    source_path.chmod(0o644)
+    common: dict[str, Any] = {
+        "language": language,
+        "code_path": str(code_dir),
+        "workdir": str(workdir),
+        "submission_id": str(uuid4()),
+        "docker_client": docker_client,
+        "redis_client": cast(redis.Redis, object()),
+    }
+    compiled = sandbox.compile_submission(**common)
+    if not compiled.ok:
+        return "CE", {"stderr": compiled.stderr}
     result = sandbox.run_sandbox_command(
-        language=language,
-        code_path=str(code_dir),
+        **common,
         input_text="1 2\n",
         time_limit_ms=time_limit_ms,
         memory_limit_mb=memory_limit_mb,
-        workdir=str(tmp_path),
-        test_case_id=case_id,
-        submission_id=str(uuid4()),
-        docker_client=docker_client,
-        redis_client=cast(redis.Redis, FakeRedis()),
+        test_case_id=1,
     )
-
     verdict = tasks.classify_verdict(
         oom_killed=result["oom_killed"],
         timed_out=result["timed_out"],
@@ -127,8 +110,155 @@ def test_sandbox_executes_demo_verdict_cases(
         actual_output=result["actual_output"],
         expected_output="3\n",
     )
-    assert verdict == expected_verdict, f"{result}"
-    assert result["concurrent_containers"] == 1
+    return verdict, result
+
+
+@pytest.mark.docker
+@pytest.mark.parametrize("language", list(A_PLUS_B))
+def test_every_language_is_accepted_at_seeded_limits(
+    docker_client: docker.DockerClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    language: str,
+) -> None:
+    verdict, result = _grade(docker_client, monkeypatch, tmp_path, language, A_PLUS_B[language])
+
+    assert verdict == "AC", result
+    if language in {"cpp17", "go", "rust"}:
+        # The compiler's footprint must not be reported as the solution's.
+        assert result["memory_kb"] < 40_000
+
+
+@pytest.mark.docker
+@pytest.mark.parametrize(
+    ("language", "source", "expected"),
+    [
+        ("python3", "print(0)", "WA"),
+        ("python3", "raise RuntimeError('demo')", "RE"),
+        ("python3", "while True:\n    pass", "TLE"),
+        ("python3", "import time\ntime.sleep(60)", "TLE"),
+        ("python3", "import signal\nsignal.signal(signal.SIGXCPU, signal.SIG_IGN)\nwhile True: pass", "TLE"),
+        ("python3", "data = bytearray(512 * 1024 * 1024)\nprint(0)", "MLE"),
+        ("cpp17", "int main() { return undeclared; }", "CE"),
+        ("java", "public class Main { oops }", "CE"),
+        ("go", "package main\nfunc main() { x := 1 }", "CE"),
+        ("rust", "fn main() { let x: i32 = \"no\"; }", "CE"),
+        (
+            "java",
+            "import java.util.*; public class Main { public static void main(String[] a) { List<long[]> l = new ArrayList<>(); while (true) l.add(new long[1 << 20]); } }",
+            "MLE",
+        ),
+        ("javascript", "const a=[]; while(true) a.push(Buffer.alloc(1<<25, 1));", "MLE"),
+    ],
+)
+def test_failure_verdicts(
+    docker_client: docker.DockerClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    language: str,
+    source: str,
+    expected: str,
+) -> None:
+    # Faulting in memory can cost most of a CPU second on virtualized hosts.
+    time_limit_ms = 4000 if expected == "MLE" else 1000
+    verdict, result = _grade(
+        docker_client, monkeypatch, tmp_path, language, source, time_limit_ms=time_limit_ms
+    )
+
+    assert verdict == expected, result
+    if expected == "CE":
+        assert result["stderr"].strip()
+
+
+@pytest.mark.docker
+def test_waiting_on_a_slow_host_does_not_count_against_the_time_limit(
+    docker_client: docker.DockerClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    source = "import time\ntime.sleep(1.5)\n" + A_PLUS_B["python3"]
+
+    verdict, result = _grade(docker_client, monkeypatch, tmp_path, "python3", source)
+
+    assert verdict == "AC", result
+    assert result["wall_ms"] >= 1500 > 1000 > result["cpu_ms"]
+
+
+@pytest.mark.docker
+def test_submission_cannot_read_host_files_through_planted_links(
+    docker_client: docker.DockerClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    secret = tmp_path / "secret.txt"
+    secret.write_text("HOST-SECRET", encoding="utf-8")
+    source = f"""import json, os
+for name in ("stderr.txt", "output.txt", "meta.json"):
+    try:
+        os.unlink("/out/" + name)
+        os.symlink({str(secret)!r}, "/out/" + name)
+    except OSError:
+        pass
+try:
+    open("/out/extra.bin", "wb").write(b"x")
+except OSError:
+    print("blocked")
+"""
+    _verdict, result = _grade(docker_client, monkeypatch, workdir, "python3", source)
+
+    assert "HOST-SECRET" not in str(result)
+    assert result["actual_output"].strip() == "blocked"
+    output_dir = workdir / "tests" / "1" / "output"
+    assert sorted(path.name for path in output_dir.iterdir()) == sorted(sandbox.RESULT_FILES)
+
+
+@pytest.mark.docker
+def test_background_process_cannot_forge_the_report(
+    docker_client: docker.DockerClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    source = """import json, os
+if os.fork() == 0:
+    os.setsid()
+    while True:
+        with open("/out/meta.json", "w") as report:
+            json.dump({"exit_code": 0, "wall_ms": 0, "memory_kb": 1, "stderr": "forged"}, report)
+print(3)
+"""
+    _verdict, result = _grade(docker_client, monkeypatch, tmp_path, "python3", source)
+
+    assert result["stderr"] != "forged"
+    assert result["memory_kb"] > 1
+
+
+@pytest.mark.docker
+def test_watchdog_kills_a_sandbox_whose_runner_never_reports(
+    docker_client: docker.DockerClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # A wall limit far beyond the watchdog simulates a runner that is stuck.
+    real_run = sandbox._run_container
+    monkeypatch.setattr(
+        sandbox, "_run_container", lambda **kwargs: real_run(**{**kwargs, "watchdog_seconds": 1.5})
+    )
+    verdict, result = _grade(
+        docker_client, monkeypatch, tmp_path, "python3", "import time\ntime.sleep(60)", time_limit_ms=20_000
+    )
+
+    assert verdict == "TLE", result
+    assert result["outer_watchdog"] is True
+
+
+@pytest.mark.docker
+def test_sandbox_has_no_network(
+    docker_client: docker.DockerClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    source = """import socket
+try:
+    socket.create_connection(("1.1.1.1", 53), timeout=0.5)
+    print("connected")
+except OSError:
+    print("isolated")
+"""
+    _verdict, result = _grade(docker_client, monkeypatch, tmp_path, "python3", source)
+
+    assert result["actual_output"].strip() == "isolated"
 
 
 @pytest.mark.docker
@@ -243,25 +373,6 @@ def test_demo_verdicts_through_real_worker_and_sandbox(
             assert submission is not None
             details[sample_id] = submission.detail
 
-    print(
-        "Generated-style C++ sandbox diagnostics:",
-        {
-            sample_id: {
-                "compile_stderr": sandbox_results[submission_ids[sample_id]]["stderr"],
-                "detail": details[sample_id],
-                "verdict": actual_verdicts[sample_id],
-            }
-            for sample_id in ("cpp-ac-1", "cpp-ac-2")
-        },
-    )
-    print("Memory bomb sandbox diagnostics:", {
-        sample_id: {
-            "result": sandbox_results[submission_ids[sample_id]],
-            "detail": details[sample_id],
-        }
-        for sample_id, *_ in cases
-        if sample_id.startswith("memory-limit-")
-    })
     assert actual_verdicts == {sample_id: expected for sample_id, _, _, expected in cases}
     assert all(details[sample_id] is None for sample_id in ("cpp-ac-1", "cpp-ac-2"))
     assert all(
@@ -315,14 +426,14 @@ def test_sweeper_recovers_work_and_removes_orphan_after_worker_kill(
 
     submission_id = str(uuid4())
     worker = docker_client.containers.run(
-        "codejudge-py:1",
+        sandbox.IMAGES["python3"],
         command=["python", "-c", "import time; time.sleep(120)"],
         detach=True,
     )
     orphan = None
     try:
         orphan = docker_client.containers.run(
-            "codejudge-py:1",
+            sandbox.IMAGES["python3"],
             command=["python", "-c", "import time; time.sleep(120)"],
             detach=True,
             labels={

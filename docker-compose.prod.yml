@@ -4,6 +4,7 @@ services:
       context: ./backend
     env_file:
       - .env
+    restart: unless-stopped
     command: uvicorn codejudge.api.main:app --host 0.0.0.0 --port 8000
     ports:
       - "8000:8000"
@@ -13,6 +14,7 @@ services:
       BROKER_URL: ${BROKER_URL}
 
   frontend:
+    restart: unless-stopped
     build:
       context: ./frontend
       args:

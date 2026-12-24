@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   Link,
   NavLink,
@@ -7,6 +8,7 @@ import {
   Routes,
   useNavigate,
   useParams,
+  useSearchParams,
 } from 'react-router-dom';
 import {
   ApiError,
@@ -18,14 +20,17 @@ import {
 } from './api';
 import { BatchCreatePage, BatchHistoryPage, BatchLivePage } from './BatchPages';
 import { useAuth } from './auth';
+import { ModelsPage } from './ModelsPage';
+import { indentSelection } from './editor';
 import { useNotice } from './notice';
-import { getLanguage, LANGUAGES, type LanguageId } from './languages';
+import { getLanguage, isLanguageId, LANGUAGES, type LanguageId } from './languages';
 
 const VERDICT_GUIDE = [
   { code: 'AC', name: 'Accepted', description: 'Your solution passed every test case.', tone: 'success' },
   { code: 'WA', name: 'Wrong Answer', description: 'The program ran, but its output differed from the expected answer.', tone: 'danger' },
+  { code: 'CE', name: 'Compile Error', description: 'The compiler rejected the source, so no test was run. The compiler message is shown with the result.', tone: 'danger' },
   { code: 'RE', name: 'Runtime Error', description: 'The program crashed or exited with an error.', tone: 'danger' },
-  { code: 'TLE', name: 'Time Limit Exceeded', description: 'The solution exceeded the problem time limit.', tone: 'warning' },
+  { code: 'TLE', name: 'Time Limit Exceeded', description: 'The solution used more CPU time than the problem allows, or waited far too long.', tone: 'warning' },
   { code: 'MLE', name: 'Memory Limit Exceeded', description: 'The solution exceeded the problem memory limit.', tone: 'warning' },
 ];
 
@@ -50,7 +55,7 @@ function VerdictBadge({ verdict, status }: { verdict?: string | null; status?: s
   const label = verdict ?? status ?? 'PENDING';
   const tone =
     label === 'AC' ? 'success'
-      : label === 'WA' || label === 'RE' ? 'danger'
+      : ['WA', 'RE', 'CE', 'ERROR'].includes(label) ? 'danger'
         : label === 'TLE' || label === 'MLE' ? 'warning'
           : 'neutral';
   return <span className={`badge badge-${tone}`}>{label}</span>;
@@ -93,6 +98,7 @@ function AppLayout() {
               <NavLink to="/dashboard" className={({ isActive }) => isActive ? 'nav-active' : ''}>Dashboard</NavLink>
               <NavLink to="/batch" className={({ isActive }) => isActive ? 'nav-active' : ''}>Batch Run</NavLink>
               <NavLink to="/batches" className={({ isActive }) => isActive ? 'nav-active' : ''}>Batches</NavLink>
+              <NavLink to="/models" className={({ isActive }) => isActive ? 'nav-active' : ''}>Models</NavLink>
               <NavLink to="/verdict-guide" className={({ isActive }) => isActive ? 'nav-active' : ''}>Guide</NavLink>
               <div className="profile-menu">
                 <span className="profile-avatar" aria-hidden="true">{user.email.charAt(0).toUpperCase()}</span>
@@ -125,6 +131,7 @@ function AppLayout() {
           <Route path="/submissions/:id" element={<RequireAuth><SubmissionPage /></RequireAuth>} />
           <Route path="/dashboard" element={<RequireAuth><DashboardPage /></RequireAuth>} />
           <Route path="/verdict-guide" element={<RequireAuth><VerdictGuidePage /></RequireAuth>} />
+          <Route path="/models" element={<RequireAuth><ModelsPage /></RequireAuth>} />
           <Route path="/batch" element={<RequireAuth><BatchCreatePage /></RequireAuth>} />
           <Route path="/batches" element={<RequireAuth><BatchHistoryPage /></RequireAuth>} />
           <Route path="/batch/:id" element={<RequireAuth><BatchLivePage /></RequireAuth>} />
@@ -269,9 +276,9 @@ function ProblemsPage() {
           </select>
         </div>
       </div>
-      {error ? <EmptyState>{error}</EmptyState> : problems === null ? <Loading label="Loading problems…" /> : (
+      {error ? <EmptyState>{error}</EmptyState> : problems === null ? <Loading label="Loading problems…" /> : visibleProblems.length === 0 ? <EmptyState>No problems match your search.</EmptyState> : (
         <div className="problem-grid">
-          {visibleProblems.map((problem, index) => (
+          {visibleProblems.map((problem) => (
             <Link className="card problem-card" to={`/problem/${problem.id}`} key={problem.id}>
               <div className="problem-card-top">
                 <span className="problem-index">#{problem.id}</span>
@@ -298,8 +305,12 @@ function ProblemPage() {
   const navigate = useNavigate();
   const { showNotice } = useNotice();
   const [problem, setProblem] = useState<Problem | null>(null);
-  const [language, setLanguage] = useState<LanguageId>('python3');
-  const [source, setSource] = useState<string>(getLanguage('python3').starter);
+  const [searchParams] = useSearchParams();
+  const [language, setLanguage] = useState<LanguageId>(() => {
+    const requested = searchParams.get('language');
+    return isLanguageId(requested) ? requested : 'python3';
+  });
+  const [source, setSource] = useState<string>(getLanguage(language).starter);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -308,7 +319,7 @@ function ProblemPage() {
     setProblem(null);
     setError('');
     const saved = localStorage.getItem(`codejudge.draft.${id}.${language}`);
-    if (saved) setSource(saved);
+    setSource(saved ?? getLanguage(language).starter);
     api.getProblem(id)
       .then(setProblem)
       .catch((cause: unknown) => setError(errorMessage(cause)));
@@ -356,7 +367,7 @@ function ProblemPage() {
         <section className="problem-description">
           <PageTitle eyebrow={`Problem #${problem.id}`}>{problem.title}</PageTitle>
           <div className="problem-limits">
-            <span><strong>{problem.time_limit_ms} ms</strong> time limit</span>
+            <span><strong>{problem.time_limit_ms} ms</strong> CPU time limit</span>
             <span><strong>{problem.memory_limit_mb} MB</strong> memory limit</span>
           </div>
           <article className="card statement-card">
@@ -384,7 +395,7 @@ function ProblemPage() {
             <select id="language" value={language} onChange={(event) => changeLanguage(event.target.value as LanguageId)}>
               {LANGUAGES.map((item) => <option value={item.id} key={item.id}>{item.label}</option>)}
             </select>
-            <span className="editor-hint">UTF-8 · {source.split('\n').length} lines</span>
+            <span className="editor-hint">Ctrl+Enter to submit · {source.split('\n').length} lines</span>
           </div>
           <div className="editor-body">
             <div className="line-numbers" aria-hidden="true">
@@ -401,6 +412,19 @@ function ProblemPage() {
               onChange={(event) => {
                 setSource(event.target.value);
                 if (id) localStorage.setItem(`codejudge.draft.${id}.${language}`, event.target.value);
+              }}
+              onKeyDown={(event) => {
+                if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+                  event.preventDefault();
+                  if (!submitting) void submitSolution();
+                } else if (event.key === 'Tab' && !event.shiftKey) {
+                  event.preventDefault();
+                  const editor = event.currentTarget;
+                  const next = indentSelection(editor.value, editor.selectionStart, editor.selectionEnd);
+                  // Commit before restoring the caret, or the next keystroke lands in the wrong place.
+                  flushSync(() => setSource(next.value));
+                  editor.setSelectionRange(next.start, next.end);
+                }
               }}
               aria-label="Solution source code"
             />
@@ -523,6 +547,7 @@ function AICoachPanel({
 
 function SubmissionPage() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const [submission, setSubmission] = useState<Submission | null>(null);
   const [problemTitle, setProblemTitle] = useState('');
   const [error, setError] = useState('');
@@ -577,7 +602,7 @@ function SubmissionPage() {
       </div>
       {error && <div className="notice notice-error" role="status">{error} Retrying…</div>}
       {!completed && <div className="progress-banner"><span className="spinner" /> Your solution is running in a sandbox. This page refreshes automatically.</div>}
-      {submission.detail && <div className={submission.status === 'ERROR' ? 'notice notice-error' : 'notice notice-info'}>{submission.detail}</div>}
+      {submission.detail && <pre className={`submission-detail ${submission.status === 'ERROR' || submission.verdict === 'CE' || submission.verdict === 'RE' ? 'submission-detail-error' : ''}`}>{submission.detail}</pre>}
       <div className="metric-grid">
         <Metric label="Wall time" value={formatMetric(submission.max_time_ms, 'ms')} />
         <Metric label="CPU time" value={formatMetric(submission.max_cpu_ms, 'ms')} />
@@ -586,7 +611,7 @@ function SubmissionPage() {
       </div>
       <section className="card table-card">
         <div className="table-heading"><div><p className="eyebrow">Execution</p><h2>Test case results</h2></div><span className="muted-copy">{submission.test_results.length} completed</span></div>
-        {submission.test_results.length === 0 ? <EmptyState>Test results will appear here when the worker finishes.</EmptyState> : (
+        {submission.test_results.length === 0 ? <EmptyState>{completed ? 'No tests were run for this submission.' : 'Test results will appear here as the worker runs each test.'}</EmptyState> : (
           <div className="table-scroll">
             <table>
               <thead><tr><th>Test</th><th>Status</th><th>Wall time</th><th>CPU time</th><th>Memory</th></tr></thead>
@@ -605,8 +630,20 @@ function SubmissionPage() {
           </div>
         )}
       </section>
+      <section className="card source-card">
+        <div className="table-heading">
+          <div><p className="eyebrow">{submission.language_id}{submission.model_name ? ` · ${submission.model_name}` : ''}</p><h2>Submitted code</h2></div>
+          <button className="button button-quiet" onClick={() => openInEditor(submission)}>Edit and resubmit</button>
+        </div>
+        <pre className="source-view">{submission.source_code}</pre>
+      </section>
     </>
   );
+
+  function openInEditor(current: Submission) {
+    localStorage.setItem(`codejudge.draft.${current.problem_id}.${current.language_id}`, current.source_code);
+    navigate(`/problem/${current.problem_id}?language=${encodeURIComponent(current.language_id)}`);
+  }
 }
 
 function SubmissionsPage() {
@@ -717,7 +754,7 @@ function DashboardPage() {
           <Metric label="Submissions" value={String(stats.total)} />
           <Metric label="Accepted" value={String(stats.verdicts.AC ?? 0)} />
           <Metric label="Median runtime" value={formatMetric(stats.median_time_ms, 'ms')} />
-          <Metric label="Peak memory" value={formatMetric(stats.p95_memory_kb, 'KB')} />
+          <Metric label="P95 memory" value={formatMetric(stats.p95_memory_kb, 'KB')} />
         </div>
       </div>
       <div className="dashboard-content-grid">

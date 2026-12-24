@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import math
+from collections import Counter, defaultdict
 from statistics import median
 from typing import Sequence
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from codejudge.core.db import get_db
+from codejudge.core.enums import SubmissionStatus, Verdict
 from codejudge.core.models import Batch, RunResult, Submission, User
 
 from ..deps import get_current_user
@@ -40,25 +43,23 @@ def summary(
             query = db.query(Submission).filter(Submission.batch_id == batch.id)
         else:
             query = query.filter(Submission.batch_id == batch.id)
-    items = query.all()
-    verdicts = {verdict: 0 for verdict in ("AC", "WA", "TLE", "MLE", "RE", "PENDING", "RUNNING", "ERROR")}
+    items = query.with_entities(Submission.status, Submission.verdict).all()
+    verdicts = {verdict: 0 for verdict in ("AC", "WA", "TLE", "MLE", "RE", "CE", "PENDING", "RUNNING", "ERROR")}
     for item in items:
         verdict = item.verdict if item.status == "COMPLETED" and item.verdict else item.status
         verdicts[verdict] = verdicts.get(verdict, 0) + 1
 
-    completed_ids = [item.id for item in items if item.status == "COMPLETED"]
     results = (
-        db.query(RunResult)
-        .filter(RunResult.submission_id.in_(completed_ids))
+        query.filter(Submission.status == SubmissionStatus.COMPLETED.value)
+        .join(RunResult, RunResult.submission_id == Submission.id)
+        .with_entities(RunResult.wall_ms, RunResult.cpu_ms, RunResult.memory_kb)
         .all()
-        if completed_ids
-        else []
     )
     wall_times = [result.wall_ms for result in results]
     cpu_times = [result.cpu_ms for result in results]
     memory_values = [result.memory_kb for result in results]
     passed = verdicts["AC"]
-    completed_count = len(completed_ids)
+    completed_count = sum(item.status == SubmissionStatus.COMPLETED.value for item in items)
     return {
         "total": len(items),
         "completed": completed_count,
@@ -71,3 +72,70 @@ def summary(
         "median_memory_kb": float(median(memory_values)) if memory_values else None,
         "p95_memory_kb": _percentile(memory_values, 0.95),
     }
+
+
+PASS_AT_K = (1, 5, 10)
+
+
+def _pass_at_k(samples: int, correct: int, k: int) -> float:
+    """Unbiased pass@k estimator from the Codex paper: 1 - C(n - c, k) / C(n, k)."""
+    if samples - correct < k:
+        return 1.0
+    return 1.0 - math.comb(samples - correct, k) / math.comb(samples, k)
+
+
+@router.get("/models")
+def compare_models(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> list[dict[str, object]]:
+    """Compare the caller's graded submissions by model, best pass rate first.
+
+    Only COMPLETED submissions count, so cancelled work and infrastructure errors never
+    lower a model's score. pass@k averages over problems with at least k samples.
+    """
+    graded = (
+        Submission.user_id == user.id,
+        Submission.model_name.isnot(None),
+        Submission.status == SubmissionStatus.COMPLETED.value,
+    )
+    verdicts: dict[str, Counter[str]] = defaultdict(Counter)
+    problems: dict[str, dict[int, Counter[str]]] = defaultdict(lambda: defaultdict(Counter))
+    for model_name, problem_id, verdict, count in (
+        db.query(
+            Submission.model_name, Submission.problem_id, Submission.verdict, func.count(Submission.id)
+        )
+        .filter(*graded)
+        .group_by(Submission.model_name, Submission.problem_id, Submission.verdict)
+    ):
+        verdicts[model_name][verdict] += count
+        problems[model_name][problem_id][verdict] += count
+
+    accepted_times: dict[str, list[int]] = defaultdict(list)
+    for model_name, max_time_ms in (
+        db.query(Submission.model_name, Submission.max_time_ms)
+        .filter(*graded, Submission.verdict == Verdict.AC.value, Submission.max_time_ms.isnot(None))
+    ):
+        accepted_times[model_name].append(max_time_ms)
+
+    rows: list[dict[str, object]] = []
+    for model_name, counts in verdicts.items():
+        total = sum(counts.values())
+        samples = [(sum(item.values()), item[Verdict.AC.value]) for item in problems[model_name].values()]
+        pass_at: dict[str, float | None] = {}
+        for k in PASS_AT_K:
+            scores = [_pass_at_k(n, correct, k) for n, correct in samples if n >= k]
+            pass_at[str(k)] = sum(scores) / len(scores) * 100 if scores else None
+        times = accepted_times[model_name]
+        rows.append(
+            {
+                "model_name": model_name,
+                "total": total,
+                "problems": len(samples),
+                "pass_rate": counts[Verdict.AC.value] / total * 100,
+                "pass_at": pass_at,
+                "verdicts": dict(counts),
+                "median_accepted_ms": float(median(times)) if times else None,
+            }
+        )
+    return sorted(rows, key=lambda row: (-float(str(row["pass_rate"])), str(row["model_name"])))

@@ -18,7 +18,8 @@ def classify_verdict(
     outer_watchdog: bool = False,
 ) -> str:
     """Map the runner state to the final verdict in the required precedence order."""
-    if oom_killed or (exit_code == 137):
+    # The watchdog also ends a container with SIGKILL (137), which is not a memory failure.
+    if oom_killed or (exit_code == 137 and not outer_watchdog):
         return Verdict.MLE.value
     if timed_out or outer_watchdog or exit_code == 124:
         return Verdict.TLE.value

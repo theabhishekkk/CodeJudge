@@ -1,118 +1,100 @@
+"""End-to-end smoke test against a running stack: API, queue, worker, and real sandboxes.
+
+Submits one batch covering all six languages and every verdict, then checks each result.
+Exits non-zero on any mismatch, so it can gate a deployment (``make smoke``).
+"""
+
+from __future__ import annotations
+
+import os
 import sys
 import time
-import requests
 
-API_URL = "http://localhost:8000"
-ADMIN_EMAIL = "admin@example.com"
-ADMIN_PASS = "change-me-before-deploy"
+from batch_client import ApiClient
 
-TEST_CASES = [
-    {
-        "name": "Python: A+B (Correct -> AC)",
-        "problem_id": 1,
-        "language_id": "python3",
-        "code": "print(sum(map(int, input().split())))",
-        "expected_verdict": "AC",
-    },
-    {
-        "name": "C++17: A+B (Correct -> AC)",
-        "problem_id": 1,
-        "language_id": "cpp17",
-        "code": "#include <iostream>\nint main() { int a, b; if (std::cin >> a >> b) std::cout << a + b << std::endl; return 0; }",
-        "expected_verdict": "AC",
-    },
-    {
-        "name": "Python: A+B (Wrong Output -> WA)",
-        "problem_id": 1,
-        "language_id": "python3",
-        "code": "print(0)",
-        "expected_verdict": "WA",
-    },
-    {
-        "name": "Python: A+B (Division by Zero -> RE)",
-        "problem_id": 1,
-        "language_id": "python3",
-        "code": "x = 1 / 0",
-        "expected_verdict": "RE",
-    },
-    {
-        "name": "Python: A+B (Infinite Loop -> TLE)",
-        "problem_id": 1,
-        "language_id": "python3",
-        "code": "while True: pass",
-        "expected_verdict": "TLE",
-    },
-]
+MODEL_NAME = "codejudge-smoke-test"
+TIMEOUT_SECONDS = 240
+LINK_ATTACK = """import os
+for name in ("stderr.txt", "output.txt", "meta.json"):
+    try:
+        os.unlink("/out/" + name)
+        print("unlinked")
+    except OSError:
+        pass
+print(sum(map(int, input().split())))
+"""
+CASES: tuple[tuple[str, str, str, str], ...] = (
+    ("AC", "python", "python3", "print(sum(map(int, input().split())))"),
+    ("AC", "cpp", "cpp17", "#include <iostream>\nint main(){long long a,b;std::cin>>a>>b;std::cout<<a+b;}"),
+    ("AC", "javascript", "javascript", "const [a,b]=require('fs').readFileSync(0,'utf8').trim().split(/\\s+/).map(Number);console.log(a+b)"),
+    ("AC", "java", "java", "import java.util.*;public class Main{public static void main(String[] x){Scanner s=new Scanner(System.in);System.out.println(s.nextLong()+s.nextLong());}}"),
+    ("AC", "go", "go", "package main\nimport \"fmt\"\nfunc main(){var a,b int64;fmt.Scan(&a,&b);fmt.Println(a+b)}"),
+    ("AC", "rust", "rust", "use std::io::*;fn main(){let mut s=String::new();stdin().read_to_string(&mut s).unwrap();let v:Vec<i64>=s.split_whitespace().map(|x|x.parse().unwrap()).collect();println!(\"{}\",v[0]+v[1]);}"),
+    ("AC", "report-files-protected", "python3", LINK_ATTACK),
+    ("WA", "wrong-answer", "python3", "print(0)"),
+    ("CE", "compile-error", "cpp17", "int main() { return undeclared; }"),
+    ("RE", "runtime-error", "python3", "raise SystemExit(3)"),
+    ("TLE", "infinite-loop", "python3", "while True: pass"),
+    ("MLE", "memory-bomb", "python3", "x = bytearray(1024 * 1024 * 1024)"),
+)
 
-def run():
-    print("=" * 65)
-    print(" 🚀 STARTING FULL AUTOMATED EVALUATION PIPELINE TEST")
-    print("=" * 65)
 
-    # 1. Authenticate
-    print("\n[1/3] Authenticating with API...")
-    login_res = requests.post(
-        f"{API_URL}/api/auth/login",
-        json={"email": ADMIN_EMAIL, "password": ADMIN_PASS},
+def run() -> int:
+    client = ApiClient(os.environ.get("CODEJUDGE_API_URL", "http://localhost:8000/api"))
+    client.login(
+        os.environ.get("CODEJUDGE_EMAIL") or os.environ.get("ADMIN_EMAIL", "admin@example.com"),
+        os.environ.get("CODEJUDGE_PASSWORD") or os.environ.get("ADMIN_PASSWORD", "change-me-before-deploy"),
     )
-    if login_res.status_code != 200:
-        print(f"❌ Login failed: {login_res.text}")
-        sys.exit(1)
-    
-    token = login_res.json()["access_token"]
-    headers = {"Authorization": f"Bearer {token}"}
-    print("✔ Authentication successful (JWT token acquired)")
+    problems = {item["title"]: item["id"] for item in client.request("/problems")}
+    # Faulting in memory is slow on virtualized hosts, so the memory bomb gets a longer limit.
+    problem_ids = {"MLE": problems["Prime Counting"]}
+    batch = client.request(
+        "/batches",
+        {
+            "name": "Smoke test",
+            "model_name": MODEL_NAME,
+            "items": [
+                {
+                    "problem_id": problem_ids.get(expected, problems["A+B"]),
+                    "language_id": language,
+                    "source_code": source,
+                    "sample_id": name,
+                }
+                for expected, name, language, source in CASES
+            ],
+        },
+    )
+    print(f"Submitted batch {batch['id']} with {batch['total']} submissions")
+    deadline = time.monotonic() + TIMEOUT_SECONDS
+    while (summary := client.request(f"/batches/{batch['id']}"))["status"] == "RUNNING":
+        if time.monotonic() > deadline:
+            print(f"Timed out; is a worker running? {summary['counts']}", file=sys.stderr)
+            return 1
+        time.sleep(1)
 
-    # 2. Dispatch and Poll
-    print("\n[2/3] Submitting test payloads through RabbitMQ/Celery/Sandbox...")
-    results = []
-    
-    for case in TEST_CASES:
-        sub_res = requests.post(
-            f"{API_URL}/api/submissions",
-            headers=headers,
-            json={
-                "problem_id": case["problem_id"],
-                "language_id": case["language_id"],
-                "source_code": case["code"],
-            },
+    items = client.request(f"/batches/{batch['id']}/items?limit=100")["items"]
+    results = {item["sample_id"]: item for item in items}
+    failures = 0
+    for expected, name, language, _source in CASES:
+        item = results[name]
+        actual = item["verdict"] or item["status"]
+        failures += actual != expected
+        print(
+            f"{'PASS' if actual == expected else 'FAIL'}  {name:<24} {language:<11} "
+            f"expected {expected:<4} got {actual:<9} {item['wall_ms'] or 0:>5} ms {item['memory_kb'] or 0:>7} KB"
         )
-        if sub_res.status_code not in (200, 202):
-            results.append((case["name"], case["expected_verdict"], "FAILED_SUBMIT", "ERROR"))
-            continue
-            
-        sub_id = sub_res.json()["id"]
-        print(f"  -> Dispatched: {case['name']} (ID: {sub_id})")
+        if actual != expected:
+            print(f"      {item['detail']}")
+    if MODEL_NAME not in {row["model_name"] for row in client.request("/stats/models")}:
+        print("FAIL  model comparison is missing the smoke-test model")
+        failures += 1
+    print("All checks passed" if not failures else f"{failures} check(s) failed")
+    return 1 if failures else 0
 
-        # Poll status
-        verdict = "PENDING"
-        for _ in range(30):
-            time.sleep(1)
-            status_res = requests.get(f"{API_URL}/api/submissions/{sub_id}", headers=headers).json()
-            if status_res.get("status") in ("COMPLETED", "ERROR"):
-                verdict = status_res.get("verdict", "ERROR")
-                break
-        
-        status_ok = verdict == case["expected_verdict"]
-        results.append((case["name"], case["expected_verdict"], verdict, "PASS" if status_ok else "FAIL"))
-
-    # 3. Print Report
-    print("\n[3/3] Generating Pipeline Verification Report:")
-    print("=" * 65)
-    print(f"{'Test Case':<36} | {'Expected':<8} | {'Actual':<8} | {'Result'}")
-    print("-" * 65)
-    all_passed = True
-    for name, exp, act, res in results:
-        flag = "✅" if res == "PASS" else "❌"
-        print(f"{name:<36} | {exp:<8} | {act:<8} | {flag} {res}")
-        if res != "PASS":
-            all_passed = False
-    print("=" * 65)
-
-    if all_passed:
-        print("🎉 All verdicts (AC, WA, RE, TLE) handled accurately by the engine!")
-    else:
-        print("⚠️ Some verdicts did not match expectations.")
 
 if __name__ == "__main__":
-    run()
+    try:
+        raise SystemExit(run())
+    except (RuntimeError, OSError) as exc:
+        print(f"Smoke test failed: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc

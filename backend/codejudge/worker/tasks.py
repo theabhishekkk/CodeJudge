@@ -24,7 +24,7 @@ from codejudge.core.models import Batch, Problem, RunResult, Submission, TestCas
 from codejudge.core.verdict import classify_verdict
 from codejudge.worker.celery_app import celery_app
 
-from .sandbox import run_sandbox_command
+from .sandbox import compile_submission, run_sandbox_command
 from .workdir import cleanup_workdir, create_submission_workdir
 
 logger = logging.getLogger(__name__)
@@ -127,12 +127,52 @@ def _submission_worker_lease(client: redis.Redis, submission_id: str) -> Iterato
             raise RuntimeError("Submission worker lease was lost") from heartbeat_errors[0]
 
 
+def _finalize_batch(db: Session, batch_id: str | None) -> None:
+    """Close a batch as soon as its last submission is terminal.
+
+    Every worker commits its own submission before calling this, so whichever commits last
+    sees no active rows. The periodic sweeper remains the safety net for lost workers.
+    """
+    if batch_id is None:
+        return
+    remaining = {
+        status
+        for (status,) in db.query(Submission.status)
+        .filter(Submission.batch_id == batch_id)
+        .distinct()
+    }
+    if remaining & {SubmissionStatus.PENDING.value, SubmissionStatus.RUNNING.value}:
+        return
+    cancelled = SubmissionStatus.CANCELLED.value in remaining
+    db.execute(
+        update(Batch)
+        .where(Batch.id == batch_id, Batch.status == BatchStatus.RUNNING.value)
+        .values(
+            status=BatchStatus.CANCELLED.value if cancelled else BatchStatus.COMPLETED.value,
+            finished_at=datetime.now(timezone.utc),
+        )
+    )
+    db.commit()
+
+
+def _failure_detail(verdict: str, stderr: str, is_hidden: bool) -> str | None:
+    if verdict == Verdict.TLE.value:
+        return "time limit exceeded"
+    if verdict == Verdict.MLE.value:
+        return "memory limit exceeded"
+    if verdict == Verdict.RE.value:
+        # A program can echo its input to stderr, so only show it for public samples.
+        return f"runtime error: {stderr}" if stderr and not is_hidden else "runtime error"
+    return None
+
+
 @shared_task(bind=True, name="codejudge.worker.tasks.evaluate_submission")
 def evaluate_submission(self: Any, submission_id: str) -> str:
     db: Session = SessionLocal()
     redis_client = redis.Redis.from_url(settings.REDIS_URL)
     docker_client: docker.DockerClient | None = None
     workdir: Path | None = None
+    batch_id: str | None = None
     try:
         with _submission_worker_lease(redis_client, submission_id) as lease_acquired:
             if not lease_acquired:
@@ -145,6 +185,7 @@ def evaluate_submission(self: Any, submission_id: str) -> str:
                 return "cancelled"
             if submission.status == SubmissionStatus.COMPLETED.value:
                 return "already-completed"
+            batch_id = submission.batch_id
 
             now = datetime.now(timezone.utc)
             started = db.execute(
@@ -179,6 +220,7 @@ def evaluate_submission(self: Any, submission_id: str) -> str:
                     )
                 )
                 db.commit()
+                _finalize_batch(db, batch_id)
                 return "missing-problem"
 
             tests = (
@@ -213,6 +255,18 @@ def evaluate_submission(self: Any, submission_id: str) -> str:
             max_memory_kb = 0
             final_verdict = Verdict.AC.value
             final_detail: str | None = None
+            compiled = compile_submission(
+                language=submission.language_id,
+                code_path=str(code_dir),
+                workdir=str(workdir),
+                submission_id=submission_id,
+                docker_client=docker_client,
+                redis_client=redis_client,
+            )
+            if not compiled.ok:
+                final_verdict = Verdict.CE.value
+                final_detail = f"compile error: {compiled.stderr}"
+                tests = []
             for test in tests:
                 result = run_sandbox_command(
                     language=submission.language_id,
@@ -257,14 +311,7 @@ def evaluate_submission(self: Any, submission_id: str) -> str:
 
                 if verdict != Verdict.AC.value and final_verdict == Verdict.AC.value:
                     final_verdict = verdict
-                    if result["compile_error"]:
-                        final_detail = f"compile error: {result['stderr'][:4096]}"
-                    elif verdict == Verdict.RE.value:
-                        final_detail = "runtime error"
-                    elif verdict == Verdict.TLE.value:
-                        final_detail = "time limit exceeded"
-                    elif verdict == Verdict.MLE.value:
-                        final_detail = "memory limit exceeded"
+                    final_detail = _failure_detail(verdict, str(result["stderr"]), test.is_hidden)
                     if settings.STOP_ON_FIRST_FAIL:
                         break
 
@@ -282,6 +329,7 @@ def evaluate_submission(self: Any, submission_id: str) -> str:
                 )
             )
             db.commit()
+            _finalize_batch(db, batch_id)
             return final_verdict
     except Exception:
         db.rollback()
@@ -297,6 +345,7 @@ def evaluate_submission(self: Any, submission_id: str) -> str:
             )
         )
         db.commit()
+        _finalize_batch(db, batch_id)
         return "error"
     finally:
         if workdir is not None:

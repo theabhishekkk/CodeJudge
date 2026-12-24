@@ -35,7 +35,7 @@ class ApiClient:
         payload: dict[str, Any] | None = None,
         *,
         authenticated: bool = True,
-    ) -> dict[str, Any]:
+    ) -> Any:
         headers = {"Accept": "application/json"}
         body = None
         if payload is not None:
