@@ -21,7 +21,7 @@ from codejudge.api.routers import auth as auth_router
 from codejudge.api.schemas import RegisterRequest
 from codejudge.api.security import create_access_token
 from codejudge.core.db import Base, engine
-from codejudge.core.models import Problem, Submission, TestCase as TestCaseModel, User
+from codejudge.core.models import Batch, Problem, Submission, TestCase as TestCaseModel, User
 from codejudge.worker.celery_app import celery_app
 
 Base.metadata.create_all(bind=engine)
@@ -82,6 +82,45 @@ def test_register_login_and_submit(monkeypatch: MonkeyPatch) -> None:
     assert summary.json()["verdicts"]["PENDING"] == 6
     assert "median_time_ms" in summary.json()
     assert "p95_memory_kb" in summary.json()
+
+
+def test_problem_list_shows_metadata_and_only_the_users_own_progress() -> None:
+    def register(email: str) -> dict[str, str]:
+        response = client.post("/api/auth/register", json={"email": email, "password": "secret123"})
+        return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+    headers, other_headers = register("progress@example.com"), register("no-progress@example.com")
+    with Session(engine) as db:
+        user = db.query(User).filter(User.email == "progress@example.com").one()
+        problems = [
+            Problem(title=f"Progress {name}", statement="-", difficulty="hard", topic="Graphs")
+            for name in ("solved", "attempted", "batch only", "untouched")
+        ]
+        batch = Batch(user_id=user.id, total=1)
+        db.add_all([*problems, batch])
+        db.flush()
+        for problem, verdict, batch_id in (
+            (problems[0], "AC", None),
+            (problems[0], "WA", None),
+            (problems[1], "WA", None),
+            (problems[2], "AC", batch.id),
+        ):
+            db.add(
+                Submission(
+                    user_id=user.id, problem_id=problem.id, language_id="python3", source_code="-",
+                    status="COMPLETED", verdict=verdict, batch_id=batch_id,
+                )
+            )
+        db.commit()
+
+    def progress(request_headers: dict[str, str]) -> list[str | None]:
+        listed = client.get("/api/problems", headers=request_headers).json()
+        mine = [item for item in listed if item["title"].startswith("Progress ")]
+        assert all((item["difficulty"], item["topic"]) == ("hard", "Graphs") for item in mine)
+        return [item["progress"] for item in mine]
+
+    assert progress(headers) == ["solved", "attempted", None, None]
+    assert progress(other_headers) == [None] * 4
 
 
 def test_local_ai_coach_is_disabled_by_default(monkeypatch: MonkeyPatch) -> None:

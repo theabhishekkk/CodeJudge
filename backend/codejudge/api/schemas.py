@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any, Literal, Optional
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -71,6 +71,8 @@ class ProblemCreateRequest(BaseModel):
     statement: Text = Field(..., min_length=1)
     time_limit_ms: int = Field(default=2000, ge=100, le=30_000)
     memory_limit_mb: int = Field(default=256, ge=32, le=2048)
+    difficulty: Literal["easy", "medium", "hard"] = "medium"
+    topic: Text = Field(default="General", min_length=1, max_length=64)
     tests: list["TestCaseCreateRequest"] = Field(..., min_length=1)
 
     @model_validator(mode="after")
@@ -134,6 +136,9 @@ class ProblemOut(BaseModel):
     statement: str
     time_limit_ms: int
     memory_limit_mb: int
+    difficulty: str
+    topic: str
+    progress: Optional[Literal["solved", "attempted"]] = None
     model_config = ConfigDict(from_attributes=True)
 
 

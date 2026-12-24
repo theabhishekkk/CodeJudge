@@ -4,15 +4,17 @@ import pytest
 
 from codejudge.core.comparator import compare_outputs
 from scripts.reference_solutions import EXTRA_INPUTS, SOLUTIONS, extra_tests
-from scripts.seed import PROBLEMS
+from scripts.seed import CORE_PROBLEMS, PROBLEMS
 
 
 def test_seeded_problem_catalog_has_unique_titles_and_test_cases() -> None:
     titles = [str(problem["title"]) for problem in PROBLEMS]
 
-    assert len(PROBLEMS) >= 40
+    assert len(PROBLEMS) >= 110
     assert len(titles) == len(set(titles))
     for problem in PROBLEMS:
+        assert problem["difficulty"] in {"easy", "medium", "hard"}
+        assert problem["topic"]
         tests = problem["tests"]
         assert isinstance(tests, tuple)
         assert len(tests) >= 2
@@ -24,7 +26,7 @@ def test_seeded_problem_catalog_has_unique_titles_and_test_cases() -> None:
         )
 
 
-@pytest.mark.parametrize("problem", PROBLEMS, ids=lambda problem: str(problem["title"]))
+@pytest.mark.parametrize("problem", CORE_PROBLEMS, ids=lambda problem: str(problem["title"]))
 def test_expected_outputs_agree_with_reference_solution(problem: dict[str, object]) -> None:
     title = str(problem["title"])
     tests = problem["tests"]
@@ -34,8 +36,8 @@ def test_expected_outputs_agree_with_reference_solution(problem: dict[str, objec
 
 
 def test_every_problem_has_enough_distinct_hidden_tests() -> None:
-    assert set(EXTRA_INPUTS) <= set(SOLUTIONS) == {str(problem["title"]) for problem in PROBLEMS}
-    for problem in PROBLEMS:
+    assert set(EXTRA_INPUTS) <= set(SOLUTIONS) == {str(problem["title"]) for problem in CORE_PROBLEMS}
+    for problem in CORE_PROBLEMS:
         tests = problem["tests"]
         assert isinstance(tests, tuple)
         combined = (*tests, *extra_tests(str(problem["title"])))

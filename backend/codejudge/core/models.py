@@ -31,6 +31,8 @@ class Problem(Base):
     statement: Mapped[str] = mapped_column(Text, nullable=False)
     time_limit_ms: Mapped[int] = mapped_column(Integer, default=2000, nullable=False)
     memory_limit_mb: Mapped[int] = mapped_column(Integer, default=256, nullable=False)
+    difficulty: Mapped[str] = mapped_column(String(16), default="medium", server_default="medium", nullable=False)
+    topic: Mapped[str] = mapped_column(String(64), default="General", server_default="General", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
     test_cases: Mapped[list["TestCase"]] = relationship(back_populates="problem")

@@ -12,14 +12,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from codejudge.api.security import hash_password
 from codejudge.core.config import get_settings
 from codejudge.core.models import Problem, TestCase, User
+from scripts.problem_catalog import CATALOG
 from scripts.reference_solutions import extra_tests
 
 settings = get_settings()
 engine = create_engine(settings.DATABASE_URL, pool_pre_ping=True)
 
-PROBLEMS: tuple[dict[str, object], ...] = (
+CORE_PROBLEMS: tuple[dict[str, object], ...] = (
     {
         "title": "A+B",
+        "difficulty": "easy",
+        "topic": "Math",
         "statement": "Read two integers and print their sum.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -33,6 +36,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Sum of Array",
+        "difficulty": "easy",
+        "topic": "Arrays",
         "statement": "Read n followed by n integers and print their sum.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -46,6 +51,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Reverse String",
+        "difficulty": "easy",
+        "topic": "Strings",
         "statement": "Reverse a string.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -59,6 +66,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Fibonacci Modulo",
+        "difficulty": "easy",
+        "topic": "Math",
         "statement": "Print the zero-indexed Fibonacci number F(n) modulo 1000000007.",
         "time_limit_ms": 2000,
         "memory_limit_mb": 128,
@@ -72,6 +81,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Prime Counting",
+        "difficulty": "medium",
+        "topic": "Math",
         "statement": "Count the prime numbers less than or equal to n.",
         "time_limit_ms": 2000,
         "memory_limit_mb": 128,
@@ -85,6 +96,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Longest Increasing Subsequence",
+        "difficulty": "medium",
+        "topic": "Dynamic Programming",
         "statement": "Read n and n integers; print the length of a longest strictly increasing subsequence.",
         "time_limit_ms": 2000,
         "memory_limit_mb": 128,
@@ -98,6 +111,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Palindrome Check",
+        "difficulty": "easy",
+        "topic": "Strings",
         "statement": "Read a string and print YES if it is a palindrome, otherwise print NO.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -105,6 +120,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Count Even Numbers",
+        "difficulty": "easy",
+        "topic": "Arrays",
         "statement": "Read n followed by n integers and print how many of them are even.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -112,6 +129,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Maximum Element",
+        "difficulty": "easy",
+        "topic": "Arrays",
         "statement": "Read n followed by n integers and print the maximum element.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -119,6 +138,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Second Largest",
+        "difficulty": "easy",
+        "topic": "Arrays",
         "statement": "Read n followed by n integers and print the second largest distinct value.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -126,6 +147,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Binary Search",
+        "difficulty": "easy",
+        "topic": "Binary Search",
         "statement": "Read n, n sorted integers, then a query; print the zero-based index or -1.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -133,6 +156,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Balanced Brackets",
+        "difficulty": "easy",
+        "topic": "Stacks",
         "statement": "Read a bracket-only string and print YES if it is balanced, otherwise NO.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -140,6 +165,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Two Sum",
+        "difficulty": "easy",
+        "topic": "Hashing",
         "statement": "Read n, n integers, and target; print 1 if two distinct elements sum to target.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -147,6 +174,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Anagram Check",
+        "difficulty": "easy",
+        "topic": "Strings",
         "statement": "Read two strings and print YES if they contain the same characters with equal counts.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -154,6 +183,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Decimal to Binary",
+        "difficulty": "easy",
+        "topic": "Bit Manipulation",
         "statement": "Read a non-negative decimal integer and print its binary representation.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -161,6 +192,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Digit Sum",
+        "difficulty": "easy",
+        "topic": "Math",
         "statement": "Read a non-negative integer and print the sum of its decimal digits.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -168,6 +201,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Product of Two Integers",
+        "difficulty": "easy",
+        "topic": "Math",
         "statement": "Read two integers and print their product.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -175,6 +210,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Even or Odd",
+        "difficulty": "easy",
+        "topic": "Math",
         "statement": "Read an integer and print EVEN if it is even, otherwise print ODD.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -182,6 +219,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Factorial",
+        "difficulty": "easy",
+        "topic": "Math",
         "statement": "Read n (0 <= n <= 20) and print n factorial.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -189,6 +228,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Greatest Common Divisor",
+        "difficulty": "easy",
+        "topic": "Math",
         "statement": "Read two non-negative integers and print their greatest common divisor. Define gcd(0, 0) as 0.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -196,6 +237,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Least Common Multiple",
+        "difficulty": "easy",
+        "topic": "Math",
         "statement": "Read two non-negative integers and print their least common multiple. If either is zero, print 0.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -203,6 +246,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Count Vowels",
+        "difficulty": "easy",
+        "topic": "Strings",
         "statement": "Read one line and print the number of English vowels (a, e, i, o, u), ignoring case.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -210,6 +255,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Reverse Array",
+        "difficulty": "easy",
+        "topic": "Arrays",
         "statement": "Read n followed by n integers and print them in reverse order on one line, separated by spaces. Print an empty line when n is zero.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -217,6 +264,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Left Rotate Array",
+        "difficulty": "easy",
+        "topic": "Arrays",
         "statement": "Read n, k, and n integers. Rotate the array left by k positions (k may exceed n); print the result space-separated. For n=0 print an empty line.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -224,6 +273,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Unique Values in Sorted Array",
+        "difficulty": "easy",
+        "topic": "Arrays",
         "statement": "Read n and a non-decreasing array. Print its distinct values once each, in sorted order, separated by spaces. Print an empty line when n is zero.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -231,6 +282,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Missing Number",
+        "difficulty": "easy",
+        "topic": "Arrays",
         "statement": "Read n followed by n distinct integers from the range 0..n with exactly one missing. Print the missing value.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -238,6 +291,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Maximum Subarray Sum",
+        "difficulty": "medium",
+        "topic": "Dynamic Programming",
         "statement": "Read n (n >= 1) and n integers. Print the largest sum of any non-empty contiguous subarray.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -245,6 +300,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Climbing Stairs",
+        "difficulty": "easy",
+        "topic": "Dynamic Programming",
         "statement": "Read n (0 <= n <= 90). Each move climbs 1 or 2 steps. Print the number of distinct ways to reach step n; there is one way for n=0.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -252,6 +309,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Valid Parentheses",
+        "difficulty": "easy",
+        "topic": "Stacks",
         "statement": "Read a string containing only (), [], and {}. Print YES if brackets are correctly matched and nested, otherwise NO. The empty string is valid.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -259,6 +318,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Merge Sorted Arrays",
+        "difficulty": "easy",
+        "topic": "Two Pointers",
         "statement": "Read n, m, then two non-decreasing arrays of lengths n and m. Print their merged non-decreasing sequence, space-separated.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -266,6 +327,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "First Non-Repeating Character",
+        "difficulty": "easy",
+        "topic": "Hashing",
         "statement": "Read a lowercase English-letter string. Print its first character that occurs exactly once, or -1 if none exists.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -273,6 +336,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Power of Two",
+        "difficulty": "easy",
+        "topic": "Bit Manipulation",
         "statement": "Read a signed integer n and print YES if n is a positive power of two, otherwise print NO.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -280,6 +345,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Longest Common Prefix",
+        "difficulty": "easy",
+        "topic": "Strings",
         "statement": "Read n followed by n lowercase words. Print their longest common prefix, or - if the prefix is empty. If n=0, print -.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -287,6 +354,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Matrix Transpose",
+        "difficulty": "easy",
+        "topic": "Matrix",
         "statement": "Read r, c, then an r-by-c integer matrix. Print its transpose as c rows, with values space-separated.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -294,6 +363,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Matrix Diagonal Sum",
+        "difficulty": "easy",
+        "topic": "Matrix",
         "statement": "Read n and an n-by-n integer matrix. Print the sum of both diagonals, counting the center cell only once.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -301,6 +372,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Minimum Coin Change",
+        "difficulty": "medium",
+        "topic": "Dynamic Programming",
         "statement": "Read n coin denominations, then amount. Coins may be reused. Print the minimum number of coins needed, or -1 if the amount cannot be made. Amount zero needs zero coins.",
         "time_limit_ms": 2000,
         "memory_limit_mb": 128,
@@ -308,6 +381,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Range Sum Queries",
+        "difficulty": "medium",
+        "topic": "Arrays",
         "statement": "Read n, an integer array, q, then q queries l r. For each query print the inclusive sum from zero-based index l to r on its own line.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -315,6 +390,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Number of Islands",
+        "difficulty": "medium",
+        "topic": "Graphs",
         "statement": "Read n, m and an n-by-m grid of 0s and 1s. Count groups of 1s connected horizontally or vertically (not diagonally).",
         "time_limit_ms": 2000,
         "memory_limit_mb": 128,
@@ -322,6 +399,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Merge Intervals",
+        "difficulty": "medium",
+        "topic": "Greedy",
         "statement": "Read n closed integer intervals. Merge all overlapping intervals, sort by start, then print the number of merged intervals followed by one start end pair per line.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -329,6 +408,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Best Time to Buy and Sell",
+        "difficulty": "easy",
+        "topic": "Greedy",
         "statement": "Read n daily prices. Make at most one buy followed by one sell. Print the maximum profit; print 0 if no positive profit is possible.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -336,6 +417,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Word Count",
+        "difficulty": "easy",
+        "topic": "Strings",
         "statement": "Read one line and print the number of whitespace-separated words. An empty or whitespace-only line contains zero words.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -343,6 +426,8 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Rotate Matrix Clockwise",
+        "difficulty": "medium",
+        "topic": "Matrix",
         "statement": "Read n and an n-by-n integer matrix. Print the matrix rotated 90 degrees clockwise.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
@@ -350,11 +435,29 @@ PROBLEMS: tuple[dict[str, object], ...] = (
     },
     {
         "title": "Second Smallest Distinct Value",
+        "difficulty": "easy",
+        "topic": "Arrays",
         "statement": "Read n and n integers. Print the second smallest distinct value, or N/A if fewer than two distinct values exist.",
         "time_limit_ms": 1000,
         "memory_limit_mb": 128,
         "tests": (("6\n4 1 1 3 2 2\n", "2\n", False), ("3\n5 5 5\n", "N/A\n", True)),
     },
+)
+
+PROBLEMS: tuple[dict[str, object], ...] = (
+    *CORE_PROBLEMS,
+    *(
+        {
+            "title": problem.title,
+            "difficulty": problem.difficulty,
+            "topic": problem.topic,
+            "statement": problem.statement,
+            "time_limit_ms": problem.time_limit_ms,
+            "memory_limit_mb": problem.memory_limit_mb,
+            "tests": problem.tests(),
+        }
+        for problem in CATALOG
+    ),
 )
 
 
@@ -384,7 +487,9 @@ def seed() -> None:
                     memory_limit_mb=int(problem_data["memory_limit_mb"]),
                 )
                 db.add(problem)
-                db.flush()
+            problem.difficulty = str(problem_data["difficulty"])
+            problem.topic = str(problem_data["topic"])
+            db.flush()
             tests = problem_data["tests"]
             assert isinstance(tests, tuple)
             for ordinal, (input_text, expected_output, is_hidden) in enumerate(

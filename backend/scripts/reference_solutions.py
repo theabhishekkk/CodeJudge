@@ -320,5 +320,4 @@ EXTRA_INPUTS = _build_extra_inputs()
 
 def extra_tests(title: str) -> tuple[tuple[str, str, bool], ...]:
     """Additional hidden tests, in the same shape as the hand-written ones in ``seed.py``."""
-    solution = SOLUTIONS[title]
-    return tuple((text, solution(text) + "\n", True) for text in EXTRA_INPUTS.get(title, ()))
+    return tuple((text, SOLUTIONS[title](text) + "\n", True) for text in EXTRA_INPUTS.get(title, ()))
