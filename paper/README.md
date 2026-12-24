@@ -15,6 +15,7 @@ cd paper && tectonic main.tex       # or: latexmk -pdf main.tex, or upload the f
 | `data/samples/` | Generated programs of each model with seed and settings, and the exact model version |
 | `generated/` | Macros, table rows, and plot data; do not edit |
 | `references.bib` | Bibliography |
+| `main.pdf`, `main.docx` | The compiled paper, and a Word version that `build_docx.py` makes from the same source |
 
 ## Repeat the experiments
 

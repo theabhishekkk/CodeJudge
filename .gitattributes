@@ -5,3 +5,4 @@ Dockerfile* text eol=lf
 *.ico binary
 *.pdf binary
 *.gz binary
+*.docx binary
