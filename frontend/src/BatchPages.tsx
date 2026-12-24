@@ -6,9 +6,10 @@ import {
   type BatchItem,
   type BatchListItem,
   type BatchSummary,
-  type Problem,
+  type ProblemSummary,
 } from './api';
 import { useNotice } from './notice';
+import { errorMessage, formatDate, formatMetric, Metric } from './ui';
 import { LANGUAGE_FILE_ACCEPT, LANGUAGES } from './languages';
 import { createBatchTemplate, createProblemCatalog } from './catalogDownloads';
 import {
@@ -67,7 +68,7 @@ function downloadTextFile(filename: string, contents: string) {
 export function BatchCreatePage() {
   const navigate = useNavigate();
   const { showNotice } = useNotice();
-  const [problems, setProblems] = useState<Problem[]>([]);
+  const [problems, setProblems] = useState<ProblemSummary[]>([]);
   const [problemError, setProblemError] = useState('');
   const [mode, setMode] = useState<'files' | 'upload' | 'paste'>('files');
   const [fileProblemId, setFileProblemId] = useState('');
@@ -87,7 +88,7 @@ export function BatchCreatePage() {
         setProblems(loaded);
         if (loaded.length) setFileProblemId(String(loaded[0].id));
       })
-      .catch((cause: unknown) => setProblemError(getErrorMessage(cause)));
+      .catch((cause: unknown) => setProblemError(errorMessage(cause)));
   }, []);
 
   const expandedCount = items.length * repeats;
@@ -151,7 +152,7 @@ export function BatchCreatePage() {
       setErrors(parsed.errors);
     } catch (cause) {
       setItems([]);
-      setErrors([{ index: -1, line: 1, field: 'file', message: getErrorMessage(cause) }]);
+      setErrors([{ index: -1, line: 1, field: 'file', message: errorMessage(cause) }]);
     }
   }
 
@@ -191,9 +192,9 @@ export function BatchCreatePage() {
       showNotice(`Queued ${created.total} submissions.`, 'success');
       navigate(`/batch/${created.id}`);
     } catch (cause) {
-      setRequestError(getErrorMessage(cause));
+      setRequestError(errorMessage(cause));
       if (cause instanceof ApiError && cause.retryAfter) {
-        setRequestError(`${getErrorMessage(cause)} Retry in ${cause.retryAfter} seconds.`);
+        setRequestError(`${errorMessage(cause)} Retry in ${cause.retryAfter} seconds.`);
       }
     } finally {
       setSubmitting(false);
@@ -391,7 +392,7 @@ export function BatchHistoryPage() {
         setError('');
       })
       .catch((cause: unknown) => {
-        if (active) setError(getErrorMessage(cause));
+        if (active) setError(errorMessage(cause));
       });
     return () => { active = false; };
   }, [offset]);
@@ -416,10 +417,10 @@ export function BatchHistoryPage() {
                   <div><h2>{batch.name || 'Unnamed batch'}</h2><p>{batch.model_name || 'No model'} · {formatDate(batch.created_at)}</p></div>
                   <BatchBadge value={batch.status} />
                 </div>
-                <div className="batch-progress-label"><span>{complete}/{batch.total} terminal</span><span>{percent.toFixed(0)}%</span></div>
+                <div className="batch-progress-label"><span>{complete}/{batch.total} finished</span><span>{percent.toFixed(0)}%</span></div>
                 <div className="batch-progress-track"><span style={{ width: `${percent}%` }} /></div>
                 <div className="batch-mini-verdicts">
-                  {Object.entries(batch.verdicts).map(([verdict, count]) => (
+                  {orderedVerdicts(batch.verdicts).map(([verdict, count]) => (
                     <span key={verdict}><BatchBadge value={verdict} /> {count}</span>
                   ))}
                   {Object.keys(batch.verdicts).length === 0 && <span className="muted-copy">Results will appear here as submissions finish.</span>}
@@ -447,7 +448,7 @@ export function BatchLivePage() {
   const [summary, setSummary] = useState<BatchSummary | null>(null);
   const [rows, setRows] = useState<BatchItem[]>([]);
   const [totalItems, setTotalItems] = useState(0);
-  const [problems, setProblems] = useState<Problem[]>([]);
+  const [problems, setProblems] = useState<ProblemSummary[]>([]);
   const [error, setError] = useState('');
   const [problemError, setProblemError] = useState('');
   const [page, setPage] = useState(0);
@@ -467,7 +468,7 @@ export function BatchLivePage() {
   useEffect(() => {
     api.getProblems()
       .then(setProblems)
-      .catch((cause: unknown) => setProblemError(getErrorMessage(cause)));
+      .catch((cause: unknown) => setProblemError(errorMessage(cause)));
   }, []);
 
   useEffect(() => {
@@ -483,7 +484,7 @@ export function BatchLivePage() {
         if (next.status === 'RUNNING') timeout = setTimeout(poll, 1000);
       } catch (cause) {
         if (!cancelled) {
-          setError(getErrorMessage(cause));
+          setError(errorMessage(cause));
           timeout = setTimeout(poll, 2000);
         }
       }
@@ -524,7 +525,7 @@ export function BatchLivePage() {
           if (!cancelled) setDemoRows(nextRows);
         }
       } catch (cause) {
-        if (!cancelled) setError(getErrorMessage(cause));
+        if (!cancelled) setError(errorMessage(cause));
       } finally {
         if (!cancelled && active) timeout = setTimeout(poll, 2000);
       }
@@ -582,7 +583,7 @@ export function BatchLivePage() {
       showNotice(`Cancelled ${response.cancelled} pending submissions.`, 'info');
       setSummary((current) => current ? { ...current, status: response.status } : current);
     } catch (cause) {
-      setError(getErrorMessage(cause));
+      setError(errorMessage(cause));
     } finally {
       setActionInFlight(false);
     }
@@ -595,7 +596,7 @@ export function BatchLivePage() {
       showNotice(`Created a new batch with ${created.total} failed submissions.`, 'success');
       navigate(`/batch/${created.id}`);
     } catch (cause) {
-      setError(getErrorMessage(cause));
+      setError(errorMessage(cause));
     } finally {
       setActionInFlight(false);
     }
@@ -612,7 +613,7 @@ export function BatchLivePage() {
       link.click();
       URL.revokeObjectURL(url);
     } catch (cause) {
-      setError(getErrorMessage(cause));
+      setError(errorMessage(cause));
     } finally {
       setActionInFlight(false);
     }
@@ -623,7 +624,7 @@ export function BatchLivePage() {
       await navigator.clipboard.writeText(window.location.href);
       showNotice('Batch link copied.', 'success');
     } catch (cause) {
-      setError(`Could not copy the batch link: ${getErrorMessage(cause)}`);
+      setError(`Could not copy the batch link: ${errorMessage(cause)}`);
     }
   }
 
@@ -640,7 +641,7 @@ export function BatchLivePage() {
   if (!summary) return <div className="loading">Loading batch…</div>;
   const completedForProgress = terminalCount(summary.counts);
   const progress = summary.total ? Math.min(100, completedForProgress / summary.total * 100) : 0;
-  const verdictEntries = Object.entries(summary.verdicts);
+  const verdictEntries = orderedVerdicts(summary.verdicts);
   const pageCount = Math.max(1, Math.ceil(totalItems / 50));
   const processedDemoCount = demoExpected.terminal;
   return (
@@ -662,7 +663,7 @@ export function BatchLivePage() {
       {error && <div className="batch-errors" role="alert">{error}</div>}
       <section className="card batch-live-progress">
         <div className="batch-progress-label">
-          <strong>{completedForProgress}/{summary.total} terminal submissions</strong>
+          <strong>{completedForProgress}/{summary.total} submissions finished</strong>
           <span>{progress.toFixed(1)}%</span>
         </div>
         <div className="batch-progress-track batch-progress-large"><span style={{ width: `${progress}%` }} /></div>
@@ -772,8 +773,9 @@ export function BatchLivePage() {
   );
 }
 
-function Metric({ label, value }: { label: string; value: string }) {
-  return <div className="card metric-card"><span>{label}</span><strong>{value}</strong></div>;
+/** Verdict counts in a fixed order, so charts do not reshuffle while a batch runs. */
+function orderedVerdicts(verdicts: Record<string, number>): Array<[string, number]> {
+  return VERDICTS.filter((verdict) => verdicts[verdict]).map((verdict) => [verdict, verdicts[verdict]]);
 }
 
 function terminalCount(counts: Record<string, number>) {
@@ -782,18 +784,4 @@ function terminalCount(counts: Record<string, number>) {
 
 function isTerminal(status: string) {
   return ['COMPLETED', 'ERROR', 'CANCELLED'].includes(status);
-}
-
-function formatMetric(value: number | null | undefined, unit: string) {
-  return value == null ? '—' : `${value} ${unit}`;
-}
-
-function formatDate(value: string | null | undefined) {
-  if (!value) return '—';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
-}
-
-function getErrorMessage(error: unknown) {
-  return error instanceof Error ? error.message : 'Something went wrong. Please try again.';
 }

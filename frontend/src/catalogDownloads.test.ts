@@ -26,12 +26,15 @@ describe('problem and batch downloads', () => {
       statement: 'Try "quoted" input, safely.',
       time_limit_ms: 1000,
       memory_limit_mb: 128,
-      sample_tests: [],
+      difficulty: 'easy',
+      topic: 'Math',
+      progress: null,
     }]);
 
     expect(csv).toContain('"\'=IMPORTXML(""bad"")"');
     expect(csv).toContain('"Try ""quoted"" input, safely."');
     expect(csv).toContain(LANGUAGES.map(({ id }) => id).join(', '));
+    expect(csv).toContain('"easy","Math"');
     expect(csv).not.toContain('hidden');
   });
 });

@@ -1,5 +1,5 @@
 import { LANGUAGES, type LanguageId } from './languages';
-import type { Problem } from './api';
+import type { ProblemSummary } from './api';
 
 const A_PLUS_B_SOLUTIONS: Record<LanguageId, string> = {
   python3: 'import sys\na, b = map(int, sys.stdin.read().split())\nprint(a + b)\n',
@@ -33,13 +33,15 @@ export function createBatchTemplate(problemId: number): string {
   return toCsv(rows);
 }
 
-export function createProblemCatalog(problems: Problem[]): string {
+export function createProblemCatalog(problems: ProblemSummary[]): string {
   const languages = LANGUAGES.map(({ id }) => id).join(', ');
   const rows: Array<Array<string | number>> = [
-    ['problem_id', 'title', 'time_limit_ms', 'memory_limit_mb', 'available_languages', 'statement'],
+    ['problem_id', 'title', 'difficulty', 'topic', 'time_limit_ms', 'memory_limit_mb', 'available_languages', 'statement'],
     ...problems.map((problem) => [
       problem.id,
       problem.title,
+      problem.difficulty,
+      problem.topic,
       problem.time_limit_ms,
       problem.memory_limit_mb,
       languages,

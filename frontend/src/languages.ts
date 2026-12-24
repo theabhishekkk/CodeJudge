@@ -50,3 +50,7 @@ export function getLanguage(id: LanguageId) {
 }
 
 export const LANGUAGE_FILE_ACCEPT = `${LANGUAGES.map((language) => language.extension).join(',')},.cc`;
+
+export function languageLabel(id: string): string {
+  return LANGUAGES.find((item) => item.id === id)?.label ?? id;
+}

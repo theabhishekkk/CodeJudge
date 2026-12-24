@@ -11,12 +11,21 @@ export interface SampleTest {
   expected_output: string;
 }
 
+export type Difficulty = 'easy' | 'medium' | 'hard';
+
+/** An entry of the problem list, with the signed-in user's own progress. */
+export interface ProblemSummary extends Omit<Problem, 'sample_tests'> {
+  progress: 'solved' | 'attempted' | null;
+}
+
 export interface Problem {
   id: number;
   title: string;
   statement: string;
   time_limit_ms: number;
   memory_limit_mb: number;
+  difficulty: Difficulty;
+  topic: string;
   sample_tests: SampleTest[];
 }
 
@@ -273,7 +282,7 @@ export const api = {
     request<AuthResponse>('/auth/register', { method: 'POST', body: JSON.stringify({ email, password }) }),
   login: (email: string, password: string) =>
     request<AuthResponse>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
-  getProblems: () => request<Problem[]>('/problems'),
+  getProblems: () => request<ProblemSummary[]>('/problems'),
   getProblem: (id: string) => request<Problem>(`/problems/${encodeURIComponent(id)}`),
   getAICoachStatus: () => request<AICoachStatus>('/ai/status'),
   askAICoach: (payload: {

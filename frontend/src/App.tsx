@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react';
-import { flushSync } from 'react-dom';
 import {
   Link,
   NavLink,
@@ -8,12 +7,10 @@ import {
   Routes,
   useNavigate,
   useParams,
-  useSearchParams,
 } from 'react-router-dom';
 import {
   ApiError,
   api,
-  type Problem,
   type StatsSummary,
   type Submission,
   type SubmissionSummary,
@@ -21,50 +18,34 @@ import {
 import { BatchCreatePage, BatchHistoryPage, BatchLivePage } from './BatchPages';
 import { useAuth } from './auth';
 import { ModelsPage } from './ModelsPage';
-import { indentSelection } from './editor';
+import { CodeEditor } from './CodeEditor';
+import { ProblemPage, ProblemsPage } from './ProblemPages';
+import { currentTheme, setTheme } from './theme';
+import { EmptyState, errorMessage, formatDate, formatMetric, Loading, Metric, PageTitle, VerdictBadge } from './ui';
+import { isFinished, useSubmission } from './useSubmission';
 import { useNotice } from './notice';
-import { getLanguage, isLanguageId, LANGUAGES, type LanguageId } from './languages';
+import { languageLabel } from './languages';
 
 const VERDICT_GUIDE = [
   { code: 'AC', name: 'Accepted', description: 'Your solution passed every test case.', tone: 'success' },
   { code: 'WA', name: 'Wrong Answer', description: 'The program ran, but its output differed from the expected answer.', tone: 'danger' },
   { code: 'CE', name: 'Compile Error', description: 'The compiler rejected the source, so no test was run. The compiler message is shown with the result.', tone: 'danger' },
   { code: 'RE', name: 'Runtime Error', description: 'The program crashed or exited with an error.', tone: 'danger' },
-  { code: 'TLE', name: 'Time Limit Exceeded', description: 'The solution used more CPU time than the problem allows, or waited far too long.', tone: 'warning' },
+  { code: 'TLE', name: 'Time Limit Exceeded', description: 'The solution used more CPU time than the problem allows, or waited far too long. JavaScript and Java get one extra second for start-up.', tone: 'warning' },
   { code: 'MLE', name: 'Memory Limit Exceeded', description: 'The solution exceeded the problem memory limit.', tone: 'warning' },
 ];
-
-function PageTitle({ eyebrow, children }: { eyebrow?: string; children: string }) {
-  return (
-    <div className="page-title">
-      {eyebrow && <p className="eyebrow">{eyebrow}</p>}
-      <h1>{children}</h1>
-    </div>
-  );
-}
-
-function Loading({ label = 'Loading…' }: { label?: string }) {
-  return <div className="loading" role="status">{label}</div>;
-}
-
-function EmptyState({ children }: { children: string }) {
-  return <div className="empty-state">{children}</div>;
-}
-
-function VerdictBadge({ verdict, status }: { verdict?: string | null; status?: string }) {
-  const label = verdict ?? status ?? 'PENDING';
-  const tone =
-    label === 'AC' ? 'success'
-      : ['WA', 'RE', 'CE', 'ERROR'].includes(label) ? 'danger'
-        : label === 'TLE' || label === 'MLE' ? 'warning'
-          : 'neutral';
-  return <span className={`badge badge-${tone}`}>{label}</span>;
-}
 
 function AppLayout() {
   const { user, logout } = useAuth();
   const { notice, dismiss, showNotice } = useNotice();
   const navigate = useNavigate();
+  const [theme, updateTheme] = useState(currentTheme);
+  const nextTheme = theme === 'dark' ? 'light' : 'dark';
+
+  function toggleTheme() {
+    setTheme(nextTheme);
+    updateTheme(nextTheme);
+  }
 
   useEffect(() => {
     const handleUnauthorized = () => {
@@ -103,7 +84,7 @@ function AppLayout() {
               <div className="profile-menu">
                 <span className="profile-avatar" aria-hidden="true">{user.email.charAt(0).toUpperCase()}</span>
                 <span className="profile-info"><strong>My workspace</strong><small>{user.email}</small></span>
-                <button className="profile-logout" onClick={logout} title="Sign out" aria-label="Sign out">↗</button>
+                <button className="profile-logout" onClick={logout}>Sign out</button>
               </div>
             </>
           ) : (
@@ -112,6 +93,9 @@ function AppLayout() {
               <Link className="button button-primary button-small" to="/register">Create account</Link>
             </>
           )}
+          <button className="icon-button" onClick={toggleTheme} title={`Use ${nextTheme} theme`} aria-label={`Use ${nextTheme} theme`}>
+            {theme === 'dark' ? '☀' : '☾'}
+          </button>
         </nav>
       </header>
       {notice && (
@@ -139,7 +123,7 @@ function AppLayout() {
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>
-      <footer className="footer">CodeJudge <span>·</span> Research-grade code evaluation</footer>
+      <footer className="footer">CodeJudge <span>·</span> Isolated grading for generated code</footer>
     </div>
   );
 }
@@ -237,346 +221,11 @@ function AuthPage({ mode }: { mode: 'login' | 'register' }) {
   );
 }
 
-function ProblemsPage() {
-  const [problems, setProblems] = useState<Problem[] | null>(null);
-  const [error, setError] = useState('');
-  const [search, setSearch] = useState('');
-  const [sort, setSort] = useState<'default' | 'fastest' | 'memory'>('default');
-  useEffect(() => {
-    api.getProblems().then(setProblems).catch((cause: unknown) => setError(errorMessage(cause)));
-  }, []);
-  const visibleProblems = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    const items = (problems ?? []).filter((problem) =>
-      !query
-      || problem.title.toLowerCase().includes(query)
-      || problem.statement.toLowerCase().includes(query),
-    );
-    if (sort === 'fastest') return [...items].sort((a, b) => a.time_limit_ms - b.time_limit_ms);
-    if (sort === 'memory') return [...items].sort((a, b) => a.memory_limit_mb - b.memory_limit_mb);
-    return items;
-  }, [problems, search, sort]);
-
-  return (
-    <>
-      <div className="problem-page-heading">
-        <div>
-          <PageTitle eyebrow="Problem set">Choose a challenge</PageTitle>
-          <p className="section-lead">Practice with curated algorithmic problems in isolated containers.</p>
-        </div>
-        <div className="problem-toolbar">
-          <label className="search-control">
-            <span aria-hidden="true">⌕</span>
-            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search problems" aria-label="Search problems" />
-          </label>
-          <select value={sort} onChange={(event) => setSort(event.target.value as 'default' | 'fastest' | 'memory')} aria-label="Sort problems">
-            <option value="default">Problem order</option>
-            <option value="fastest">Fastest limit</option>
-            <option value="memory">Lowest memory</option>
-          </select>
-        </div>
-      </div>
-      {error ? <EmptyState>{error}</EmptyState> : problems === null ? <Loading label="Loading problems…" /> : visibleProblems.length === 0 ? <EmptyState>No problems match your search.</EmptyState> : (
-        <div className="problem-grid">
-          {visibleProblems.map((problem) => (
-            <Link className="card problem-card" to={`/problem/${problem.id}`} key={problem.id}>
-              <div className="problem-card-top">
-                <span className="problem-index">#{problem.id}</span>
-                <span className={`difficulty ${problem.time_limit_ms <= 1000 ? 'difficulty-easy' : 'difficulty-medium'}`}>
-                  {problem.time_limit_ms <= 1000 ? 'Easy' : 'Medium'}
-                </span>
-              </div>
-              <h2>{problem.title}</h2>
-              <p>{problem.statement}</p>
-              <div className="problem-meta">
-                <span>{problem.time_limit_ms} ms</span>
-                <span>{problem.memory_limit_mb} MB</span>
-              </div>
-            </Link>
-          ))}
-        </div>
-      )}
-    </>
-  );
-}
-
-function ProblemPage() {
-  const { id } = useParams();
-  const navigate = useNavigate();
-  const { showNotice } = useNotice();
-  const [problem, setProblem] = useState<Problem | null>(null);
-  const [searchParams] = useSearchParams();
-  const [language, setLanguage] = useState<LanguageId>(() => {
-    const requested = searchParams.get('language');
-    return isLanguageId(requested) ? requested : 'python3';
-  });
-  const [source, setSource] = useState<string>(getLanguage(language).starter);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    if (!id) return;
-    setProblem(null);
-    setError('');
-    const saved = localStorage.getItem(`codejudge.draft.${id}.${language}`);
-    setSource(saved ?? getLanguage(language).starter);
-    api.getProblem(id)
-      .then(setProblem)
-      .catch((cause: unknown) => setError(errorMessage(cause)));
-  }, [id]);
-
-  function changeLanguage(next: LanguageId) {
-    if (id) localStorage.setItem(`codejudge.draft.${id}.${language}`, source);
-    setLanguage(next);
-    const saved = id ? localStorage.getItem(`codejudge.draft.${id}.${next}`) : null;
-    setSource(saved ?? getLanguage(next).starter);
-  }
-
-  async function submitSolution() {
-    if (!id || !source.trim()) {
-      setError('Add your solution before submitting.');
-      return;
-    }
-    setSubmitting(true);
-    setError('');
-    try {
-      if (id) localStorage.setItem(`codejudge.draft.${id}.${language}`, source);
-      const submission = await api.createSubmission({
-        problem_id: Number(id),
-        language_id: language,
-        source_code: source,
-      });
-      showNotice('Submission queued. Results will update automatically.', 'success');
-      navigate(`/submissions/${submission.id}`);
-    } catch (cause) {
-      const message = errorMessage(cause);
-      setError(message);
-      showNotice(message, 'error');
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  if (error && !problem) return <EmptyState>{error}</EmptyState>;
-  if (!problem) return <Loading label="Loading problem…" />;
-
-  return (
-    <>
-      <Link className="back-link" to="/problems">← All problems</Link>
-      <div className="problem-layout">
-        <section className="problem-description">
-          <PageTitle eyebrow={`Problem #${problem.id}`}>{problem.title}</PageTitle>
-          <div className="problem-limits">
-            <span><strong>{problem.time_limit_ms} ms</strong> CPU time limit</span>
-            <span><strong>{problem.memory_limit_mb} MB</strong> memory limit</span>
-          </div>
-          <article className="card statement-card">
-            <h2>Problem statement</h2>
-            <p className="statement-text">{problem.statement}</p>
-            {problem.sample_tests.length > 0 && (
-              <div className="sample-list">
-                <h3>Sample tests</h3>
-                {problem.sample_tests.map((sample) => (
-                  <div className="sample-case" key={sample.ordinal}>
-                    <span className="sample-label">Sample {sample.ordinal}</span>
-                    <div className="sample-columns">
-                      <div><span>Input</span><pre>{sample.input}</pre></div>
-                      <div><span>Output</span><pre>{sample.expected_output}</pre></div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </article>
-        </section>
-        <section className="card editor-card" aria-label="Code editor">
-          <div className="editor-toolbar">
-            <label htmlFor="language" className="sr-only">Programming language</label>
-            <select id="language" value={language} onChange={(event) => changeLanguage(event.target.value as LanguageId)}>
-              {LANGUAGES.map((item) => <option value={item.id} key={item.id}>{item.label}</option>)}
-            </select>
-            <span className="editor-hint">Ctrl+Enter to submit · {source.split('\n').length} lines</span>
-          </div>
-          <div className="editor-body">
-            <div className="line-numbers" aria-hidden="true">
-              {source.split('\n').map((_, index) => <span key={index}>{index + 1}</span>)}
-            </div>
-            <label htmlFor="source-code" className="sr-only">Solution source code</label>
-            <textarea
-              id="source-code"
-              className="code-editor"
-              spellCheck={false}
-              autoCapitalize="off"
-              autoCorrect="off"
-              value={source}
-              onChange={(event) => {
-                setSource(event.target.value);
-                if (id) localStorage.setItem(`codejudge.draft.${id}.${language}`, event.target.value);
-              }}
-              onKeyDown={(event) => {
-                if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-                  event.preventDefault();
-                  if (!submitting) void submitSolution();
-                } else if (event.key === 'Tab' && !event.shiftKey) {
-                  event.preventDefault();
-                  const editor = event.currentTarget;
-                  const next = indentSelection(editor.value, editor.selectionStart, editor.selectionEnd);
-                  // Commit before restoring the caret, or the next keystroke lands in the wrong place.
-                  flushSync(() => setSource(next.value));
-                  editor.setSelectionRange(next.start, next.end);
-                }
-              }}
-              aria-label="Solution source code"
-            />
-          </div>
-          <div className="editor-footer">
-            {error && <p className="inline-error" role="alert">{error}</p>}
-            <button className="button button-primary" onClick={submitSolution} disabled={submitting}>
-              {submitting ? 'Submitting…' : '▶ Submit solution'}
-            </button>
-          </div>
-        </section>
-      </div>
-      <AICoachPanel problemId={problem.id} language={language} source={source} />
-    </>
-  );
-}
-
-function AICoachPanel({
-  problemId,
-  language,
-  source,
-}: {
-  problemId: number;
-  language: LanguageId;
-  source: string;
-}) {
-  const [enabled, setEnabled] = useState<boolean | null>(null);
-  const [model, setModel] = useState('');
-  const [statusError, setStatusError] = useState('');
-  const [mode, setMode] = useState<'hint' | 'explain' | 'review'>('hint');
-  const [question, setQuestion] = useState('');
-  const [answer, setAnswer] = useState('');
-  const [requestError, setRequestError] = useState('');
-  const [working, setWorking] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    api.getAICoachStatus()
-      .then((status) => {
-        if (!active) return;
-        setEnabled(status.enabled);
-        setModel(status.model);
-        setStatusError('');
-      })
-      .catch((cause: unknown) => {
-        if (!active) return;
-        setStatusError(errorMessage(cause));
-      });
-    return () => { active = false; };
-  }, []);
-
-  async function askCoach() {
-    setWorking(true);
-    setRequestError('');
-    setAnswer('');
-    try {
-      const response = await api.askAICoach({
-        problem_id: problemId,
-        mode,
-        language_id: language,
-        source_code: source,
-        question,
-      });
-      setAnswer(response.answer);
-      setModel(response.model);
-    } catch (cause) {
-      setRequestError(errorMessage(cause));
-    } finally {
-      setWorking(false);
-    }
-  }
-
-  return (
-    <section className="card ai-coach">
-      <div className="card-heading">
-        <p className="eyebrow">Optional · local model</p>
-        <h2>AI problem coach</h2>
-        <p className="muted-copy">
-          Uses {model || 'Ollama'} running on your own machine. Your question and current code go only to that
-          configured local service; hidden tests and expected answers are never sent.
-        </p>
-      </div>
-      {statusError ? (
-        <p className="inline-error" role="alert">Could not check local AI status: {statusError}</p>
-      ) : enabled === false ? (
-        <p className="muted-copy">Disabled by default. See README for the optional local Ollama setup.</p>
-      ) : (
-        <div className="ai-coach-controls">
-          <label className="field">
-            <span>Coaching mode</span>
-            <select value={mode} onChange={(event) => setMode(event.target.value as typeof mode)}>
-              <option value="hint">Give me a hint</option>
-              <option value="explain">Explain an approach</option>
-              <option value="review">Review my code</option>
-            </select>
-          </label>
-          <label className="field">
-            <span>Question (optional)</span>
-            <textarea
-              value={question}
-              onChange={(event) => setQuestion(event.target.value)}
-              maxLength={1500}
-              placeholder="What part are you unsure about?"
-            />
-          </label>
-          <button
-            className="button button-quiet"
-            onClick={() => void askCoach()}
-            disabled={enabled !== true || working}
-          >
-            {working ? 'Thinking locally…' : 'Ask local coach'}
-          </button>
-        </div>
-      )}
-      {requestError && <p className="inline-error" role="alert">{requestError}</p>}
-      {answer && <pre className="ai-coach-answer">{answer}</pre>}
-    </section>
-  );
-}
-
 function SubmissionPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const [submission, setSubmission] = useState<Submission | null>(null);
+  const { submission, error } = useSubmission(id);
   const [problemTitle, setProblemTitle] = useState('');
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    if (!id) return undefined;
-    let active = true;
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-    const poll = async () => {
-      try {
-        const next = await api.getSubmission(id);
-        if (!active) return;
-        setSubmission(next);
-        setError('');
-        if (next.status !== 'COMPLETED' && next.status !== 'ERROR' && next.status !== 'CANCELLED') {
-          timeout = setTimeout(poll, 1000);
-        }
-      } catch (cause) {
-        if (!active) return;
-        setError(errorMessage(cause));
-        timeout = setTimeout(poll, 1000);
-      }
-    };
-    void poll();
-    return () => {
-      active = false;
-      if (timeout) clearTimeout(timeout);
-    };
-  }, [id]);
 
   useEffect(() => {
     if (!submission?.problem_id) return;
@@ -587,7 +236,7 @@ function SubmissionPage() {
 
   if (error && !submission) return <EmptyState>{error}</EmptyState>;
   if (!submission) return <Loading label="Loading submission…" />;
-  const completed = ['COMPLETED', 'ERROR', 'CANCELLED'].includes(submission.status);
+  const completed = isFinished(submission);
 
   return (
     <>
@@ -622,7 +271,7 @@ function SubmissionPage() {
                     <td><VerdictBadge verdict={test.verdict} /></td>
                     <td>{test.wall_ms} ms</td>
                     <td>{test.cpu_ms} ms</td>
-                    <td>{test.memory_kb} KB</td>
+                    <td>{formatMetric(test.memory_kb, 'KB')}</td>
                   </tr>
                 ))}
               </tbody>
@@ -632,10 +281,10 @@ function SubmissionPage() {
       </section>
       <section className="card source-card">
         <div className="table-heading">
-          <div><p className="eyebrow">{submission.language_id}{submission.model_name ? ` · ${submission.model_name}` : ''}</p><h2>Submitted code</h2></div>
+          <div><p className="eyebrow">{languageLabel(submission.language_id)}{submission.model_name ? ` · ${submission.model_name}` : ''}</p><h2>Submitted code</h2></div>
           <button className="button button-quiet" onClick={() => openInEditor(submission)}>Edit and resubmit</button>
         </div>
-        <pre className="source-view">{submission.source_code}</pre>
+        <CodeEditor value={submission.source_code} language={submission.language_id} label="Submitted code" readOnly />
       </section>
     </>
   );
@@ -672,7 +321,7 @@ function SubmissionsPage() {
                   <tr key={item.id}>
                     <td><Link className="mono-link" to={`/submissions/${item.id}`}>{item.id.slice(0, 8)}</Link></td>
                     <td><Link className="table-link" to={`/problem/${item.problem_id}`}>{problemNames[item.problem_id] ?? `Problem #${item.problem_id}`}</Link></td>
-                    <td><span className="language-pill">{item.language_id}</span></td>
+                    <td><span className="language-pill">{languageLabel(item.language_id)}</span></td>
                     <td><VerdictBadge verdict={item.verdict} status={item.status} /></td>
                     <td>{formatMetric(item.max_time_ms, 'ms')}</td>
                     <td>{formatMetric(item.max_memory_kb, 'KB')}</td>
@@ -727,7 +376,7 @@ function DashboardPage() {
   const distribution = useMemo(() => {
     if (!stats) return [];
     const total = Object.values(stats.verdicts).reduce((sum, count) => sum + count, 0);
-    return Object.entries(stats.verdicts).map(([verdict, count]) => ({
+    return Object.entries(stats.verdicts).filter(([, count]) => count > 0).map(([verdict, count]) => ({
       verdict,
       count,
       percent: total > 0 ? (count / total) * 100 : 0,
@@ -776,7 +425,7 @@ function DashboardPage() {
             <div className="recent-list">
               {submissions.slice(0, 5).map((item) => (
                 <Link className="recent-row" to={`/submissions/${item.id}`} key={item.id}>
-                  <div><strong>{problemNames[item.problem_id] ?? `Problem #${item.problem_id}`}</strong><span>{item.language_id} · {formatDate(item.created_at)}</span></div>
+                  <div><strong>{problemNames[item.problem_id] ?? `Problem #${item.problem_id}`}</strong><span>{languageLabel(item.language_id)} · {formatDate(item.created_at)}</span></div>
                   <VerdictBadge verdict={item.verdict} status={item.status} />
                 </Link>
               ))}
@@ -788,26 +437,8 @@ function DashboardPage() {
   );
 }
 
-function Metric({ label, value }: { label: string; value: string }) {
-  return <div className="card metric-card"><span>{label}</span><strong>{value}</strong></div>;
-}
-
 function NotFound() {
   return <div className="card not-found"><p className="eyebrow">404</p><h1>Page not found</h1><Link className="button button-primary" to="/problems">Browse problems</Link></div>;
-}
-
-function formatMetric(value: number | null | undefined, unit: string) {
-  return value == null ? '—' : `${value} ${unit}`;
-}
-
-function formatDate(value: string | null | undefined) {
-  if (!value) return '—';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
-}
-
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : 'Something went wrong. Please try again.';
 }
 
 export default function App() {
