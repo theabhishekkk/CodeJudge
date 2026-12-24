@@ -53,6 +53,10 @@ export interface SubmissionSummary {
 
 export interface Submission extends SubmissionSummary {
   user_id: number;
+  source_code: string;
+  batch_id: string | null;
+  model_name: string | null;
+  sample_id: string | null;
   detail: string | null;
   max_cpu_ms: number | null;
   finished_at: string | null;
@@ -70,6 +74,16 @@ export interface StatsSummary {
   p95_cpu_ms: number | null;
   median_memory_kb: number | null;
   p95_memory_kb: number | null;
+}
+
+export interface ModelStats {
+  model_name: string;
+  total: number;
+  problems: number;
+  pass_rate: number;
+  pass_at: Record<'1' | '5' | '10', number | null>;
+  verdicts: Record<string, number>;
+  median_accepted_ms: number | null;
 }
 
 export interface BatchDraftItem {
@@ -274,6 +288,7 @@ export const api = {
   getSubmission: (id: string) => request<Submission>(`/submissions/${encodeURIComponent(id)}`),
   getSubmissions: () => request<SubmissionSummary[]>('/submissions?limit=100'),
   getStats: () => request<StatsSummary>('/stats/summary'),
+  getModelStats: () => request<ModelStats[]>('/stats/models'),
   createBatch: (payload: { name?: string; model_name?: string; repeats: number; items: BatchDraftItem[] }) =>
     request<BatchCreateResponse>('/batches', { method: 'POST', body: JSON.stringify(payload) }),
   getBatches: (limit = 50, offset = 0) =>
