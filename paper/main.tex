@@ -1,0 +1,288 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage[T1]{fontenc}
+\usepackage{cite}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage{url}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\definecolor{seriesA}{HTML}{257DE0}
+\definecolor{seriesB}{HTML}{F47230}
+\definecolor{seriesC}{HTML}{00B894}
+\definecolor{ink}{HTML}{191919}
+\definecolor{gridline}{HTML}{E1E1E1}
+\pgfplotsset{paper/.style={
+  width=\columnwidth, height=5cm, axis lines=left, axis line style={gray},
+  ymajorgrids, grid style={gridline}, tick style={draw=none},
+  tick label style={font=\footnotesize, text=ink}, label style={font=\footnotesize, text=ink},
+  legend style={draw=none, font=\footnotesize, fill=none}, legend cell align=left,
+  every axis plot/.append style={line width=1.2pt, mark size=2.2pt}}}
+\input{generated/macros}
+\newcommand{\sys}{CodeJudge}
+% \input breaks \bottomrule inside a tabular; the primitive does not.
+\makeatletter\newcommand{\rows}[1]{\@@input generated/#1.tex }\makeatother
+
+\begin{document}
+
+\title{AI-Based Distributed Execution Engine for Evaluating Code LLMs}
+
+\author{\IEEEauthorblockN{[Author name]}
+\IEEEauthorblockA{\textit{Amity Institute of Information Technology} \\
+\textit{Amity University Noida}\\
+Noida, India \\
+{}[email address]}}
+
+\maketitle
+
+\begin{abstract}
+Large language models for code are scored by running what they write. Doing this at scale means executing thousands of untrusted programs, and the reported accuracy is only as reliable as the system that runs them. We present \sys{}, an open-source engine that distributes generated programs to workers through a message queue, runs every test in a fresh isolated container, and automates the path from model prompts to pass@$k$ with confidence intervals. We study how the engine itself can distort results. On a shared four-processor host, a correct program that needs 60\% of its time limit was rejected in \WallFailFour\% of submissions under a wall-clock limit and in \CpuFailFour\% under a CPU-time limit, because a busy host also makes programs consume more CPU time. Repeating each timed-out test with exclusive use of the host reduced false rejections to \ConfirmedWrong{} in \ConfirmedTotal{} submissions. When workers were killed during a benchmark, lease-based recovery completed every submission. We also measure scaling, find where the shared services saturate, and compare four small open models on HumanEval. The code, raw data, and scripts that produce every number in this paper are public.
+\end{abstract}
+
+\begin{IEEEkeywords}
+large language models, code generation, benchmarking, sandboxing, distributed systems, reproducibility
+\end{IEEEkeywords}
+
+\section{Introduction}
+Code generation models are evaluated by functional correctness: a model writes a program, and the program must pass a set of tests. HumanEval~\cite{chen2021codex} and MBPP~\cite{austin2021mbpp} established this method, and later benchmarks extended it to harder problems, more languages, and stricter tests~\cite{hendrycks2021apps,cassano2022multiple,liu2023evalplus,jain2024livecodebench}. The usual metric, pass@$k$, needs many samples for each problem, so one comparison of a few models can require tens of thousands of program runs.
+
+This creates two problems. First, generated code is untrusted. It can loop forever, exhaust memory, or damage the machine that runs it. Second, the tests must run in parallel to finish in reasonable time, and parallel execution changes what is measured. A program that is fast enough on an idle machine may exceed its time limit on a busy one. The model is then charged for a failure that belongs to the infrastructure.
+
+Work on code benchmarks concentrates on the tasks and the tests. The execution system receives less attention, although its errors go straight into the reported scores. This paper makes the following contributions:
+\begin{itemize}
+\item \sys{}, an open-source engine that combines queue-based distribution, a fresh container for every test, and an automated pipeline from model prompts to pass@$k$ with confidence intervals (Section~\ref{sec:design}).
+\item A measurement of false timeouts under load. It shows that limiting CPU time instead of wall-clock time is not enough on a busy host, and that confirming each timeout on an otherwise idle host removes these errors (Section~\ref{sec:load}).
+\item An evaluation of the correctness, scaling, coordination capacity, and fault recovery of the engine, and a comparison of four small open models (Section~\ref{sec:evaluation}).
+\end{itemize}
+
+\section{Related Work}
+\textbf{Code benchmarks.} HumanEval contains 164 Python functions with unit tests and introduced the unbiased pass@$k$ estimator~\cite{chen2021codex}. MBPP contains short Python tasks checked by assertions~\cite{austin2021mbpp}. APPS collects competition problems~\cite{hendrycks2021apps}, MultiPL-E translates benchmarks to other languages~\cite{cassano2022multiple}, EvalPlus shows that weak tests overstate accuracy~\cite{liu2023evalplus}, LiveCodeBench limits contamination by using recent problems~\cite{jain2024livecodebench}, and SWE-bench uses real repository issues~\cite{jimenez2023swebench}. These projects improve \emph{what} is run. We study \emph{how} it is run.
+
+\textbf{Execution systems.} Judge0 is an open-source online code execution system designed for robustness and scale~\cite{dosilovic2020judge0}. FullStack Bench was released with a sandbox execution tool for many languages~\cite{cheng2024fullstack}. \sys{} follows the same service-oriented approach and adds the benchmark pipeline and the confirmation of timeouts.
+
+\textbf{Isolation and measurement.} Containers share the host kernel. gVisor and Firecracker isolate more strongly, at a cost that depends on the workload~\cite{young2019gvisor,agache2020firecracker}. Beyer et al.\ describe the requirements for reliable benchmarking, and show that parallel runs on shared hardware influence each other's measurements~\cite{beyer2019benchexec}. We measure what this effect does to pass/fail verdicts, and correct it inside a grading service.
+
+\section{System Design}
+\label{sec:design}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  font=\footnotesize, node distance=5mm and 6mm,
+  box/.style={draw=gray, rounded corners=2pt, align=center, minimum height=8mm, minimum width=19mm, fill=white},
+  arrow/.style={-{Stealth[length=2mm]}, draw=ink}]
+\node[box] (gen) {Sample\\generator};
+\node[box, right=of gen] (api) {API};
+\node[box, right=of api] (queue) {Priority\\queue};
+\node[box, below=of queue] (worker) {Workers};
+\node[box, below=of worker] (sandbox) {Fresh sandbox\\per test};
+\node[box, below=of api] (db) {Database};
+\node[box, below=of db] (sweeper) {Recovery\\sweeper};
+\node[box, below=of gen] (metrics) {pass@$k$ and\\intervals};
+\draw[arrow] (gen) -- (api);
+\draw[arrow] (api) -- (queue);
+\draw[arrow] (queue) -- (worker);
+\draw[arrow] (worker) -- (sandbox);
+\draw[arrow] (worker) -- (db);
+\draw[arrow] (api) -- (db);
+\draw[arrow] (db) -- (metrics);
+\draw[arrow] (sweeper) -- (db);
+\end{tikzpicture}
+\caption{Path of a generated program through \sys{}. Workers can run on any number of hosts. The sweeper returns lost submissions to the queue.}
+\label{fig:architecture}
+\end{figure}
+
+\subsection{Distributed Grading}
+Fig.~\ref{fig:architecture} shows the engine. The API validates a batch of generated programs, stores it in PostgreSQL in one transaction, and publishes one message per submission to RabbitMQ. Workers are stateless Celery processes. Each takes one message at a time, so a slow program never holds up work that another worker could do. Workers need only network access to the shared services and a local container runtime, so hosts can be added while a batch is running. A lease in Redis limits the number of concurrent sandboxes on each host.
+
+\subsection{Isolation}
+Every test runs in a new container without network access, with a read-only root filesystem, an unprivileged user, no Linux capabilities, and limits on CPU, memory, processes, and output. Compiled languages are built once in a separate container, so the compiler does not consume the time or memory of the solution. The engine supports six languages. For problems with standard input and output, the expected output never enters the sandbox.
+
+\subsection{Function-Level Benchmarks}
+HumanEval and MBPP call a Python function and check assertions. A small harness inside the sandbox loads the candidate and then runs the assertions. The worker gives the harness a new random token for each run, and the harness prints it only after all assertions have passed. An exit code would not be enough, because a generated call to \texttt{sys.exit(0)} would look like success. Dataset files are checked against pinned hashes.
+
+\subsection{Confirmed Timeouts}
+\label{sec:confirm}
+The time limit applies to the CPU time of the program, which is read from the kernel's resource accounting after the program ends. A CPU limit enforced by the kernel stops endless loops, and a wall-clock cap of three times the limit plus one second stops programs that sleep. The kernel limit needs headroom. In an earlier version it was equal to the time limit, and on a busy host \EarlyBelow{} of the \EarlyTotal{} programs that it stopped had not used up their limit according to the resource accounting, and were up to \EarlyMargin\% below it. If a test exceeds its limit, the worker does not report the timeout yet. It requests an \emph{exclusive} lease, which prevents new sandboxes from starting on that host and waits for the running ones to finish. The test then runs alone, and only this second result counts. Passing programs run once and pay nothing for this. The cost is one additional run for each timeout, during which the host does no other grading.
+
+\subsection{Recovery}
+While a worker grades a submission, it renews a lease that expires after 60 seconds. A periodic sweeper looks for running submissions without a lease, removes their orphaned containers, and returns them to the queue. Grading is idempotent, so a repeated run is safe. An internal error, such as a refused database connection, is retried in the same way after five seconds. After three attempts the submission is marked as an infrastructure error, which prevents a program that takes down workers from circulating forever. Such errors are excluded from pass@$k$ and reported separately, so they cannot be mistaken for model failures.
+
+\subsection{Automated Benchmarking}
+The generator requests samples from any server with an OpenAI-compatible interface. It stores every raw response with its seed and sampling settings, and it can resume after an interruption. Code is extracted from the response and, if the model returned only a function body, joined with the prompt. For a problem with $n$ samples of which $c$ are correct, we use the unbiased estimator~\cite{chen2021codex}
+\begin{equation}
+\text{pass@}k = 1 - \binom{n-c}{k} \Big/ \binom{n}{k},
+\end{equation}
+averaged over problems. The 95\% intervals are percentile bootstrap intervals over problems, because samples for the same problem are not independent.
+
+\section{Evaluation}
+\label{sec:evaluation}
+\subsection{Setup}
+All experiments ran on GitHub-hosted Linux virtual machines with four virtual processors. Each repetition used a separate machine, and the processor model varied between machines, so we compare configurations within a machine and report means over \ScalingRepeats{} machines, with 95\% $t$ intervals for throughput and speedup. The order of the worker counts was randomized in the stability and scaling experiments. Every worker graded one submission at a time, and all services shared the machine with the workers.
+
+\subsection{Correctness}
+\begin{table}[t]
+\caption{Verdicts for Programs with Known Outcomes}
+\label{tab:correctness}
+\centering
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+Dataset & Program & Runs & AC & WA & RE & TLE & MLE \\
+\midrule
+\rows{correctness}
+\bottomrule
+\end{tabular}
+\end{table}
+
+An engine should accept correct programs and reject incorrect ones. We graded the reference solution of every task and two kinds of invalid program: one returns \texttt{None}, and one ends the process with exit code 0 as soon as it is called. Table~\ref{tab:correctness} combines \CorrectnessRepeats{} repetitions. The engine accepted \HeRefAccepted{} of \HeRefTotal{} HumanEval references and \MbppRefAccepted{} of \MbppRefTotal{} MBPP references, and \BadAccepted{} of \BadTotal{} invalid programs. The exception is one MBPP reference (MBPP/123), which used between \SlowRefMin{} and \SlowRefMax\,ms of its 3000\,ms limit and exceeded it once. The timeout was confirmed on an otherwise idle host, so the likely cause is a slower processor. Confirmation removes the effect of load, but not that of different hardware.
+
+\subsection{Verdict Stability Under Load}
+\label{sec:load}
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[paper, xmode=log, log basis x=2, xtick={1,2,4,8,16}, xticklabels={1,2,4,8,16},
+  xlabel={Concurrent workers on four virtual processors}, ylabel={False timeouts (\%)},
+  ymin=0, ymax=108, legend style={at={(0.02,0.98)}, anchor=north west}]
+\addplot[seriesA, mark=*] table[x=workers, y=wall] {generated/load.dat};
+\addplot[seriesB, mark=square*] table[x=workers, y=cpu] {generated/load.dat};
+\addplot[seriesC, mark=triangle*] table[x=workers, y=confirmed] {generated/load.dat};
+\legend{Wall-clock limit, CPU-time limit, Confirmed timeouts}
+\end{axis}
+\end{tikzpicture}
+\caption{Share of correct submissions that were rejected.}
+\label{fig:load}
+\end{figure}
+
+\begin{table}[t]
+\caption{Correct Submissions on an Increasingly Busy Host}
+\label{tab:load}
+\centering
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}rrrrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{Median time (ms)} & \multicolumn{3}{c}{False timeouts (\%)} & Relative \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-6}
+Workers & CPU & Wall & Wall & CPU & Conf. & duration \\
+\midrule
+\rows{load}
+\bottomrule
+\end{tabular}
+\end{table}
+
+We graded a correct program that performs a fixed amount of work, calibrated on each machine to use about 600\,ms of its 1000\,ms limit when it runs alone. Any timeout is therefore an error of the infrastructure. Each submission runs five tests and is rejected if one of them times out, as in a real benchmark. Each configuration has \LoadPerCell{} submissions, and the reported times are those of the slowest test of each submission.
+
+Fig.~\ref{fig:load} and Table~\ref{tab:load} show the result. The wall-clock column applies a 1000\,ms wall-clock limit to the same submissions as the CPU column. Up to two workers, almost all submissions passed under every policy. With four workers, one for each processor, a wall-clock limit would have rejected \WallFailFour\% and the CPU-time limit still rejected \CpuFailFour\%.
+
+The reason is that CPU time is not independent of load. The median grew from \LoadCpuOne{} to \LoadCpuFour\,ms although the program did the same work. This is consistent with virtual processors that share the execution units and caches of a physical core. The effect depends on the machine: with four workers, the share of false timeouts under the CPU-time limit ranged from \CpuFailMinFour\% to \CpuFailMaxFour\% between machines. With 16 workers, only \OverCpuSixteen\% of the submissions exceeded the CPU-time limit. The other rejections came from the wall-clock cap, because each program received a small share of a processor.
+
+With confirmed timeouts, no submission was rejected (\ConfirmedWrong{} of \ConfirmedTotal{}). With four workers a batch took \SlowdownFour{} times as long, and with 16 workers \SlowdownSixteen{} times. This overstates the cost of confirmation, because the engine stops after the first failed test, so false rejections make the unconfirmed batch shorter. It is also a worst case, since many submissions needed second runs. In a normal benchmark only real timeouts are repeated.
+
+\subsection{Scaling}
+\begin{table}[t]
+\caption{Scaling on One Four-Processor Host (HumanEval)}
+\label{tab:scaling}
+\centering
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}rrrrrr@{}}
+\toprule
+ & Submissions & & & \multicolumn{2}{c}{Median time (ms)} \\
+\cmidrule(l){5-6}
+Workers & per minute & Speedup & Efficiency & Total & Program \\
+\midrule
+\rows{scaling}
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:scaling} shows the time to grade the 164 HumanEval reference solutions. All \ScalingTotal{} submissions were accepted at every scale. Throughput rose from \ThroughputOne{} to \ThroughputFour{} submissions per minute with four workers. Eight workers added almost nothing, because the four processors were already busy, and the median time per submission doubled. On four machines, two workers were \SpeedupTwoLow{} to \SpeedupTwoFourth{} times as fast as one. On the fifth the factor was \SpeedupTwoMax{}, because its single-worker run was unusually slow, and this explains the wide intervals.
+
+With one worker, the program itself accounts for \ProgramOne{} of \ServiceOne\,ms. The other \OverheadShare\% is the price of isolation: creating and removing a container, plus database and queue operations. This cost is almost constant, so it matters less for longer programs.
+
+\subsection{Coordination Capacity}
+\begin{table}[t]
+\caption{Coordination Capacity with Emulated Sandboxes. ``Limit'' Is the Number of Connections That PostgreSQL Accepts}
+\label{tab:coordination}
+\centering
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}rrrrrrr@{}}
+\toprule
+ & & \multicolumn{2}{c}{Submissions per minute} & & & \\
+\cmidrule(lr){3-4}
+Slots & Limit & Ideal & Measured & Efficiency & Refused & Failed \\
+\midrule
+\rows{coordination}
+\bottomrule
+\end{tabular}
+\end{table}
+
+One machine cannot show how many worker hosts the shared services can supply. We therefore replaced the sandbox with a 330\,ms wait, close to the single-worker time in Table~\ref{tab:scaling}, and left the API, queue, database, leases, and worker code unchanged. This emulates remote hosts that do the computation elsewhere. It does not include network latency between hosts. 
+
+Table~\ref{tab:coordination} shows at least \CoordEfficiencyThirtyTwo\% of the ideal rate up to 32 slots, and a limit of about \CoordRateMost{} submissions per minute at 128. This is about \CoordFactor{} times the throughput of the real host with four workers. The emulated workers shared the four processors with the services, so separate worker hosts may reach a higher limit.
+
+The experiment also revealed a defect. In our first version, 128 slots needed more connections than the default PostgreSQL limit of 100. The refused connections were treated as permanent errors, and \OldCoordLost{} of \OldCoordTotal{} submissions were lost. The current engine retries them. The last row of Table~\ref{tab:coordination} repeats the old limit: the database refused \CoordRefusedMostLimited{} connections, no submission was lost, but throughput fell to \CoordRateMostLimited{} per minute because of the delays. All \CoordTotal{} emulated submissions completed.
+
+\subsection{Fault Recovery}
+\begin{table}[t]
+\caption{Effect of Killing One of Four Workers}
+\label{tab:fault}
+\centering
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Policy & Kills & Runs & Retried & Lost & Wrong & Delay (s) \\
+\midrule
+\rows{fault}
+\bottomrule
+\end{tabular}
+\end{table}
+
+We killed one of four workers with \texttt{SIGKILL} after a quarter of a HumanEval batch had finished. Table~\ref{tab:fault} compares the engine with a version that does not retry lost work. Each kill interrupted one submission. Without retries, these submissions ended as errors. With retries, all were graded with the correct verdict, \RetryRecoveryMin--\RetryRecoveryMax\,s after the kill. The delay consists mainly of the 90-second threshold after which work without a lease counts as lost, and of the 60-second interval of the sweeper. It can be shortened, at the risk of repeating work that is only slow.
+
+\subsection{Comparison of Code Models}
+\begin{table*}[t]
+\caption{HumanEval Results with Five Samples per Task at Temperature 0.8 (Percent, with 95\% Bootstrap Intervals)}
+\label{tab:models}
+\centering
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+Model & Samples & pass@1 & pass@5 & WA & RE & TLE & MLE \\
+\midrule
+\rows{models}
+\bottomrule
+\end{tabular}
+\end{table*}
+
+To exercise the whole pipeline, we generated \ModelSamples{} samples with four open models that run without a GPU: Qwen2.5-Coder 0.5B and 1.5B~\cite{hui2024qwen}, DeepSeek-Coder 1.3B~\cite{guo2024deepseek}, and Llama 3.2 1B~\cite{grattafiori2024llama}, which is a general model. We used the default quantized versions distributed by Ollama (4-bit, except 8-bit for Llama), a temperature of 0.8, top-$p$ of 0.95, and at most 512 new tokens. The engine graded all samples with \ModelErrors{} infrastructure errors.
+
+Table~\ref{tab:models} shows the result. Qwen2.5-Coder 1.5B solved the most tasks, and the general model solved the fewest, although it is larger than the smallest code model. The intervals of the two best models overlap. A paired bootstrap over the \PairedTasks{} tasks gives a difference in pass@1 of \PairedGain{} percentage points (95\% interval \PairedLow{} to \PairedHigh{}). Most failures are wrong answers, and few programs reached a time or memory limit. We therefore expect the verdicts of these samples to depend less on the load of the host than those of programs that need much of their limit.
+
+\section{Threats to Validity}
+\textbf{Scale.} Real grading was measured on one host at a time. The coordination experiment indicates what the shared services can sustain, but we have not measured a deployment across several physical hosts. The virtual machines also share hardware with other customers, which adds noise that we cannot control.
+
+\textbf{Workload.} The stability experiment uses one processor-bound program at 60\% of its limit. Programs that need a small part of their limit are affected less, so the percentages show that the problem exists and how it grows, not how often it occurs in practice.
+
+\textbf{Isolation.} Containers share the host kernel. Assertions run in the same process as the candidate, as in the original harnesses, so code written to cheat could read them. This matters if models are trained against the engine. Problems with standard input and output do not have this weakness.
+
+\textbf{Models.} The models are small and quantized, and the prompts are our own, so the scores should not be compared with published results. HumanEval is public and may be in the training data.
+
+\section{Conclusion}
+We presented \sys{}, a distributed engine that takes code models from prompts to pass@$k$ and runs every generated program in an isolated container. Our main finding is that the execution system can change the result of an evaluation. On a busy host, a correct program can fail its time limit even if only CPU time is counted. Running a timed-out test again on an idle host removed all false rejections in our experiments, and programs that pass still run only once. We therefore recommend that evaluations of code models report how time is limited and how many programs run at once, and that they repeat timeouts before counting them against a model.
+
+The experiments also improved the engine: they exposed a kernel limit that fired too early and database errors that lost results. In future work we plan to measure a deployment on several physical hosts, to grade larger models and stricter test suites such as EvalPlus, and to keep the assertions outside the process of the candidate.
+
+\section*{Data Availability}
+The source code, generated samples, raw measurements, and the scripts that build every table and figure are available at \url{https://github.com/theabhishekkk/CodeJudge}.
+
+\section*{Acknowledgment}
+Claude Code, an AI coding assistant by Anthropic, was used to write parts of the software and to draft the text of this paper. %AUTHORS: review everything, then adapt this statement to what you did and to the rules of the venue.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
