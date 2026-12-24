@@ -479,3 +479,63 @@ def test_timeouts_count_only_when_confirmed_on_an_idle_host(
     assert tasks.evaluate_submission.run(ids[2]) == "TLE"
     assert len(exclusive_runs) == 5
     engine.dispose()
+
+
+def test_internal_errors_are_retried_until_the_attempts_run_out(
+    monkeypatch: MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine, expire_on_commit=False)
+    monkeypatch.setattr(tasks, "SessionLocal", sessions)
+    monkeypatch.setattr(tasks.settings, "SANDBOX_WORKDIR", str(tmp_path))
+
+    class FakeRedis:
+        def set(self, *_: object, **__: object) -> bool:
+            return True
+
+        def eval(self, *_: object) -> int:
+            return 1
+
+        def close(self) -> None:
+            return None
+
+    def refuse() -> None:
+        raise tasks.DockerException("connection refused")
+
+    sent: list[dict[str, object]] = []
+    monkeypatch.setattr(tasks.redis.Redis, "from_url", lambda *_args, **_kwargs: FakeRedis())
+    monkeypatch.setattr(tasks.docker, "from_env", refuse)
+    monkeypatch.setattr(tasks.celery_app, "send_task", lambda _name, **options: sent.append(options))
+    submission_id = str(uuid4())
+    with sessions() as db:
+        user = User(email="retry@example.com", password_hash="hash")
+        problem = Problem(title="A+B", statement="Add numbers", time_limit_ms=1000)
+        db.add_all([user, problem])
+        db.flush()
+        db.add(Case(problem_id=problem.id, ordinal=1, input="1 2\n", expected_output="3\n"))
+        db.add(
+            Submission(
+                id=submission_id,
+                user_id=user.id,
+                problem_id=problem.id,
+                language_id="python3",
+                source_code="print(3)",
+            )
+        )
+        db.commit()
+
+    for attempt in range(1, tasks.settings.SUBMISSION_MAX_ATTEMPTS):
+        assert tasks.evaluate_submission.run(submission_id) == "retrying"
+        assert len(sent) == attempt
+        with sessions() as db:
+            assert db.get(Submission, submission_id).status == SubmissionStatus.PENDING.value
+    assert tasks.evaluate_submission.run(submission_id) == "error"
+    assert len(sent) == tasks.settings.SUBMISSION_MAX_ATTEMPTS - 1
+    assert sent[0]["countdown"] == tasks.RETRY_DELAY_SECONDS
+    with sessions() as db:
+        submission = db.get(Submission, submission_id)
+        assert submission.status == SubmissionStatus.ERROR.value
+        assert submission.finished_at is not None
+    engine.dispose()

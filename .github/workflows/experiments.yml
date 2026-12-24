@@ -9,9 +9,10 @@ on:
         type: string
         default: '["correctness", "scaling", "load", "coordination", "fault"]'
       models:
-        description: Generate and grade model samples
-        type: boolean
-        default: true
+        description: Model samples to grade
+        type: choice
+        options: [generate, committed, none]
+        default: committed
 
 permissions:
   contents: read
@@ -49,7 +50,7 @@ jobs:
           path: results/
 
   generate:
-    if: inputs.models
+    if: inputs.models == 'generate'
     name: ${{ matrix.model.name }} ${{ matrix.dataset }} ${{ matrix.shard }}/4
     runs-on: ubuntu-latest
     timeout-minutes: 330
@@ -87,15 +88,24 @@ jobs:
 
   models:
     needs: generate
+    if: ${{ !cancelled() && inputs.models != 'none' && contains(fromJSON('["success", "skipped"]'), needs.generate.result) }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
+      - name: Use the samples from paper/data
+        if: inputs.models == 'committed'
+        run: |
+          mkdir -p results/samples
+          cp paper/data/samples/* results/samples/
+          gunzip results/samples/*.gz
       - uses: actions/download-artifact@v8
+        if: inputs.models == 'generate'
         with:
           pattern: samples-*
           path: parts
       - name: Merge shards
+        if: inputs.models == 'generate'
         run: |
           mkdir -p results/samples
           for slug in qwen2.5-coder-0.5b qwen2.5-coder-1.5b deepseek-coder-1.3b llama3.2-1b; do

@@ -542,7 +542,7 @@ Copy `.env.example` to `.env` for local Compose runs. Keep `.env` private and ne
 | `BATCH_REQUEST_MAX_BYTES` | `20971520` | Maximum HTTP batch-create request body (20 MiB) |
 | `BATCH_STALE_PENDING_SECONDS` | `120` | Minimum pending age before the periodic recovery sweep republishes a task |
 | `WORKER_LOST_SECONDS` | `90` | Age after which running work without a live worker is graded again; at least 70 |
-| `SUBMISSION_MAX_ATTEMPTS` | `3` | Attempts before work that keeps losing its worker becomes `ERROR` |
+| `SUBMISSION_MAX_ATTEMPTS` | `3` | Attempts before work that keeps losing its worker or hitting internal errors becomes `ERROR` |
 | `AI_ENABLED` | `false` | Enable the optional local Ollama coach |
 | `AI_OLLAMA_URL` | `http://ollama:11434` | Local Ollama base URL; non-local hosts are rejected |
 | `AI_OLLAMA_MODEL` | `qwen2.5-coder:3b` | Model tag already pulled into the Ollama service |
@@ -552,6 +552,7 @@ Copy `.env.example` to `.env` for local Compose runs. Keep `.env` private and ne
 | `WORKER_POOL` | `threads` for Compose/Make | Celery pool selected by the worker command; threads are recommended for Windows |
 | `MAX_PARALLEL_CONTAINERS` | 2 x CPU count | Concurrent sandbox cap shared by workers with the same host ID |
 | `WORKER_HOST_ID` | Hostname | Redis capacity-lease scope: same value for workers on one physical host, distinct value across hosts |
+| `POSTGRES_MAX_CONNECTIONS` | `300` | Connection limit of the Compose PostgreSQL service |
 | `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | `10` / `20` | SQLAlchemy connection pool sizing per process |
 | `SANDBOX_WORKDIR` | `~/.cache/codejudge` | User-writable host/worker directory shared with sandbox containers |
 | `SANDBOX_CPUS` | `1` | CPU limit for each sandbox container |

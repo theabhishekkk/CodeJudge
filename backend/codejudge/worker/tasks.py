@@ -32,6 +32,7 @@ from .workdir import cleanup_workdir, create_submission_workdir
 logger = logging.getLogger(__name__)
 settings = get_settings()
 WORKER_LEASE_SECONDS = 60
+RETRY_DELAY_SECONDS = 5
 FUNCTION_HARNESS = Path(__file__).with_name("runner") / "function_harness.py"
 LEASE_RENEW_SCRIPT = """
 if redis.call('GET', KEYS[1]) == ARGV[1] then
@@ -370,6 +371,8 @@ def evaluate_submission(self: Any, submission_id: str) -> str:
     except Exception:
         db.rollback()
         logger.exception("Submission evaluation failed for %s", submission_id)
+        if _retry_after_error(db, submission_id):
+            return "retrying"
         db.execute(
             update(Submission)
             .where(Submission.id == submission_id)
@@ -390,6 +393,38 @@ def evaluate_submission(self: Any, submission_id: str) -> str:
             docker_client.close()
         redis_client.close()
         db.close()
+
+
+def _retry_after_error(db: Session, submission_id: str) -> bool:
+    """Queue a submission again after an infrastructure error, such as a refused connection.
+
+    Grading is idempotent, so one bad moment of a shared service must not cost a result. If the
+    message cannot be sent either, the submission stays pending and the sweeper sends it later.
+    """
+    row = db.query(Submission.batch_id, Submission.attempts).filter(Submission.id == submission_id).first()
+    if row is None or row.attempts >= settings.SUBMISSION_MAX_ATTEMPTS or _is_cancelled(db, row.batch_id):
+        return False
+    requeued = db.execute(
+        update(Submission)
+        .where(Submission.id == submission_id)
+        .where(Submission.status.in_((SubmissionStatus.PENDING.value, SubmissionStatus.RUNNING.value)))
+        .values(status=SubmissionStatus.PENDING.value, queued_at=datetime.now(timezone.utc))
+    )
+    db.commit()
+    if requeued.rowcount != 1:
+        return False
+    try:
+        celery_app.send_task(
+            "codejudge.worker.tasks.evaluate_submission",
+            args=[submission_id],
+            task_id=submission_id,
+            queue="codejudge",
+            priority=1 if row.batch_id else 5,
+            countdown=RETRY_DELAY_SECONDS,
+        )
+    except Exception:
+        logger.exception("Could not requeue submission %s; the sweeper will", submission_id)
+    return True
 
 
 def _is_cancelled(db: Session, batch_id: str | None) -> bool:

@@ -85,7 +85,7 @@ All settings are environment-backed. The API loads the private `.env`; Compose p
 | `BATCH_REQUEST_MAX_BYTES` | `20971520` | Maximum batch request body (20 MiB) |
 | `BATCH_STALE_PENDING_SECONDS` | `120` | Age before the sweeper republishes pending work |
 | `WORKER_LOST_SECONDS` | `90` | Age after which running work without a live worker lease is requeued |
-| `SUBMISSION_MAX_ATTEMPTS` | `3` | Attempts before lost work becomes `ERROR` |
+| `SUBMISSION_MAX_ATTEMPTS` | `3` | Attempts before lost or failed work becomes `ERROR` |
 | `WORKER_CONCURRENCY` | CPU count, capped at `4` | Celery concurrency per worker instance |
 | `MAX_PARALLEL_CONTAINERS` | 2 x CPU count | Concurrent sandbox cap shared by workers on one host |
 | `WORKER_HOST_ID` | Hostname | Redis capacity-lease scope; use the same value for all worker instances on one physical host and a distinct value on each host |
@@ -93,6 +93,7 @@ All settings are environment-backed. The API loads the private `.env`; Compose p
 | `COMPILE_MEMORY_MB` | `512` | Memory limit of the compile container; size worker hosts for concurrency × this value |
 | `CONFIRM_TIMEOUTS` | `true` | Repeat a timed-out test on an otherwise idle host before reporting `TLE` |
 | `WORKER_POOL` | `threads` in Compose/Make | Celery pool; threads are recommended on Windows |
+| `POSTGRES_MAX_CONNECTIONS` | `300` | Connection limit of the Compose PostgreSQL service |
 | `DB_POOL_SIZE` | `10` | SQLAlchemy pool size per process |
 | `DB_MAX_OVERFLOW` | `20` | Additional SQLAlchemy connections per process |
 | `VITE_BATCH_MAX_ITEMS` | `500` | Frontend build-time display limit; keep it aligned with `BATCH_MAX_ITEMS` |

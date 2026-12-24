@@ -183,7 +183,10 @@ def coordination(client: ApiClient, args: argparse.Namespace) -> dict[str, Any]:
     base = benchmark_items(client, "humaneval", "reference", args.limit)
     compose("rm", "--stop", "--force", "worker")
     runs = []
-    for slots in (8, 16, 32, 64, 128):
+    # The last run repeats the largest size with PostgreSQL's default connection limit.
+    for slots, connections in ((8, 300), (16, 300), (32, 300), (64, 300), (128, 300), (128, 100)):
+        started = datetime.now(timezone.utc).isoformat()
+        compose("up", "--detach", "--wait", "postgres", env={"POSTGRES_MAX_CONNECTIONS": str(connections)})
         # Eight processes at every size, so only the number of slots changes.
         names = [f"emulated-{index}" for index in range(8)]
         try:
@@ -202,7 +205,14 @@ def coordination(client: ApiClient, args: argparse.Namespace) -> dict[str, Any]:
             rows = run_batch(client, items, "coordination")
         finally:
             subprocess.run(["docker", "rm", "--force", *names], check=False, capture_output=True)
-        runs.append({"slots": slots, "repeat": args.repeat, "rows": rows})
+        log = subprocess.run(
+            ["docker", "compose", "logs", "--since", started, "postgres"],
+            cwd=ROOT, capture_output=True, text=True, check=True,
+        )
+        refused = (log.stdout + log.stderr).count("FATAL:  sorry, too many clients already")
+        runs.append(
+            {"slots": slots, "max_connections": connections, "refused": refused, "repeat": args.repeat, "rows": rows}
+        )
     return {"sandbox_ms": args.sandbox_ms, "runs": runs}
 
 
