@@ -21,7 +21,7 @@ class BatchRequestSizeLimitMiddleware:
 
         headers = dict(scope.get("headers", []))
         content_length = headers.get(b"content-length")
-        if content_length is not None and int(content_length) > self.max_bytes:
+        if content_length is not None and content_length.isdigit() and int(content_length) > self.max_bytes:
             await self._reject(send)
             return
 

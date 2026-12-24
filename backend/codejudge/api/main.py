@@ -5,12 +5,15 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DataError
 
 from codejudge.api.middleware import BatchRequestSizeLimitMiddleware
 from codejudge.api.routers import ai, auth, batches, health, problems, stats, submissions
 from codejudge.core.config import get_settings
 
 settings = get_settings()
+if insecure_settings := settings.insecure_production_settings():
+    raise RuntimeError("Refusing to start in production: " + "; ".join(insecure_settings))
 
 app = FastAPI(title="CodeJudge", version="0.1.0")
 app.add_middleware(
@@ -57,6 +60,12 @@ async def handle_request_validation_error(
 ) -> JSONResponse:
     errors = _sanitize_validation_error(jsonable_encoder(exc.errors()))
     return JSONResponse(status_code=422, content={"detail": errors})
+
+
+@app.exception_handler(DataError)
+async def handle_invalid_database_value(_request: Request, _exc: DataError) -> JSONResponse:
+    """Values the database cannot represent (malformed UUID, oversized integer) are client errors."""
+    return JSONResponse(status_code=422, content={"detail": "Invalid identifier or value"})
 
 
 @app.get("/")

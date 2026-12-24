@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 
-VERDICTS = ("AC", "WA", "RE", "TLE", "MLE", "ERROR", "CANCELLED")
+VERDICTS = ("AC", "WA", "RE", "TLE", "MLE", "CE", "ERROR", "CANCELLED")
 PASS_K_VALUES = (1, 5, 10)
 
 

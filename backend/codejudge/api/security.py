@@ -16,7 +16,10 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(password: str, password_hash: str) -> bool:
-    return bcrypt.checkpw(password.encode("utf-8"), password_hash.encode("utf-8"))
+    try:
+        return bcrypt.checkpw(password.encode("utf-8"), password_hash.encode("utf-8"))
+    except ValueError:  # Longer than bcrypt's 72-byte limit, or a malformed stored hash.
+        return False
 
 
 def create_access_token(subject: str | int, expires_minutes: int | None = None) -> str:
