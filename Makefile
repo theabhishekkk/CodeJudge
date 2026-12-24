@@ -1,4 +1,4 @@
-PYTHON ?= python
+PYTHON ?= $(shell command -v python || command -v python3)
 CELERY_POOL ?=
 WORKER_POOL ?= threads
 WORKER_CONCURRENCY ?=
@@ -8,13 +8,23 @@ LOADTEST_ARGS ?=
 WORKER_POOL_FLAG = $(if $(CELERY_POOL),$(CELERY_POOL),--pool=$(WORKER_POOL))
 WORKER_CONCURRENCY_FLAG = $(if $(WORKER_CONCURRENCY),--concurrency=$(WORKER_CONCURRENCY),)
 
-.PHONY: up down migrate seed images worker test test-docker lint bench metrics loadtest frontend smoke
+.PHONY: start up down migrate seed images worker test test-docker lint bench metrics loadtest frontend smoke
+
+# Everything needed to grade submissions, using Docker only. Safe to rerun.
+start:
+	@test -f .env || cp .env.example .env
+	@$(MAKE) --no-print-directory images
+	@$(MAKE) --no-print-directory up
+	@$(MAKE) --no-print-directory migrate
+	@$(MAKE) --no-print-directory seed
+	@docker compose --profile worker up -d --build worker beat
+	@echo "CodeJudge is ready at http://localhost:5173"
 
 up:
 	@docker compose up -d --build --wait postgres rabbitmq redis api frontend
 
 down:
-	@docker compose down
+	@docker compose --profile worker --profile ai down
 
 migrate:
 	@docker compose exec -T api alembic upgrade head
@@ -47,7 +57,8 @@ metrics:
 	@$(PYTHON) scripts/metrics.py $(METRICS_ARGS)
 
 smoke:
-	@$(PYTHON) scripts/auto_test_all.py
+	@set -a; if [ -f .env ]; then . ./.env; fi; set +a; \
+	$(PYTHON) scripts/auto_test_all.py
 
 loadtest:
 	@$(PYTHON) scripts/load_test.py $(LOADTEST_ARGS)
