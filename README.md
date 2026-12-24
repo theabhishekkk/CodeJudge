@@ -15,26 +15,143 @@ CodeJudge is a self-hostable online judge and evaluation harness for AI-generate
 
 ![Live batch results](docs/screenshots/batch.png)
 
-### Built for safe grading and useful results
+CodeJudge answers two questions:
 
-| Run safely | Test at scale | Understand outcomes |
-|---|---|---|
-| Network-isolated containers with CPU, memory, process, and filesystem limits | Submit files, JSONL, JSON, or CSV; track live batch progress | Inspect verdicts and per-test resource metrics, export results, and rank models by pass rate and pass@k |
+- **Is this code correct?** Submit a solution in the browser and get a verdict with time and memory for every test.
+- **Which model writes better code?** Submit hundreds of generated samples in one batch, then compare models by pass rate and pass@k.
 
 <details>
 <summary>More screenshots</summary>
 
-| Solve a problem | Inspect a submission |
+| Browse problems | Solve a problem |
 |---|---|
-| ![Problem page](docs/screenshots/problem.png) | ![Submission result](docs/screenshots/submission.png) |
-| **Compare models** | **Dashboard** |
-| ![Model comparison](docs/screenshots/models.png) | ![Dashboard](docs/screenshots/dashboard.png) |
+| ![Problem list](docs/screenshots/problems.png) | ![Problem workspace](docs/screenshots/problem.png) |
+| **Inspect a submission** | **Compare models** |
+| ![Submission result](docs/screenshots/submission.png) | ![Model comparison](docs/screenshots/models.png) |
+| **Dashboard** | **Light theme** |
+| ![Dashboard](docs/screenshots/dashboard.png) | ![Problem list in the light theme](docs/screenshots/light.png) |
 
 </details>
 
-Use the built-in A+B demo to exercise five verdicts, or run `make smoke` to check six languages and all six verdicts against a running stack. For the system design and deployment model, see [Architecture](docs/ARCHITECTURE.md) and [Deployment](docs/DEPLOYMENT.md). Planning to host CodeJudge? Start with the deployment guide—it explains why sandbox workers should run separately from the public-facing API.
+## Contents
 
-**Verdicts:** Accepted (`AC`), Wrong Answer (`WA`), Compile Error (`CE`), Runtime Error (`RE`), Time Limit Exceeded (`TLE`), and Memory Limit Exceeded (`MLE`).
+- [Features](#features)
+- [Quickstart](#quickstart)
+- [How grading works](#how-grading-works)
+- [Architecture](#architecture)
+- [Using the application](#using-the-application)
+- [Batch input formats](#batch-input-formats)
+- [API](#api)
+- [Seed data and research scripts](#seed-data-and-research-scripts)
+- [Configuration](#configuration)
+- [Development and verification](#development-and-verification)
+- [Security and limitations](#security-and-limitations)
+- [Deployment and upgrades](#deployment-and-upgrades)
+- [Windows & WSL2 troubleshooting](#windows--wsl2-troubleshooting)
+
+## Features
+
+| Area | What you get |
+|---|---|
+| **Safe execution** | A fresh container per test with no network and limits on CPU, memory, processes, and files |
+| **Six languages** | Python 3, C++17, JavaScript (Node.js 22), Java 21, Go 1.24, and Rust; compiled languages build once per submission |
+| **Problem catalog** | 110 problems (53 easy, 45 medium, 12 hard) across 19 topics, with 611 tests checked against reference solutions |
+| **Coding workspace** | Editor with syntax highlighting and auto-indent, saved drafts, results next to your code, solved tracking, and light and dark themes |
+| **Batch runs** | Source files, JSONL, JSON, or CSV; live progress, filters, cancel, re-run failed items, and CSV export |
+| **Model comparison** | Pass rate, pass@1/5/10, verdict mix, and median accepted time per model |
+| **Resilience** | Queued work survives a worker crash, stuck submissions are closed, and interactive submissions run ahead of batches |
+| **Research scripts** | Command-line benchmark, metrics, and load-test tools |
+| **Optional AI coach** | Hints, explanations, and reviews from a local Ollama model; off by default |
+
+## Quickstart
+
+You need [Docker](https://docs.docker.com/get-docker/) with the Compose plugin, `make`, and Bash (Linux, macOS, or WSL). The first run downloads and builds the images, so it takes several minutes.
+
+```bash
+git clone https://github.com/theabhishekkk/CodeJudge.git
+cd CodeJudge
+make start
+```
+
+Open <http://localhost:5173> and register, or sign in with the development admin account from `.env` (`admin@example.com` / `change-me-before-deploy` unless you changed it).
+
+| Service | URL |
+|---|---|
+| Web app | <http://localhost:5173> |
+| Interactive API docs | <http://localhost:8000/docs> |
+| API health | <http://localhost:8000/api/health> |
+| RabbitMQ management | <http://localhost:15672> |
+
+`make start` creates `.env` from `.env.example` if it is missing, builds the six sandbox images, starts every service, applies migrations, adds the admin account and problems, and starts a worker. It is safe to run again. To change passwords, run `cp .env.example .env` and edit the file *before* the first start.
+
+Check the whole pipeline (needs Python 3; it signs in with the admin account from `.env` and adds one 12-submission batch to it):
+
+```bash
+make smoke
+```
+
+Stop everything with `make down`. Your data stays in the `postgres_data` volume.
+
+> **Trust boundary:** the worker container mounts `/var/run/docker.sock`, which gives it root-equivalent control of the Docker host. Use this setup on a trusted machine, and read [Deployment](docs/DEPLOYMENT.md) before exposing CodeJudge to the internet.
+
+### Make targets
+
+| Command | Purpose |
+|---|---|
+| `make start` | Set up and start everything, including a worker |
+| `make up` / `make down` | Start the services without a worker / stop everything and keep the data |
+| `make images` | Build the six sandbox images |
+| `make migrate` / `make seed` | Apply database migrations / add the admin account, problems, and tests |
+| `make worker` | Run a worker on the host instead of in Docker |
+| `make smoke` | Check six languages and every verdict on the running stack |
+| `make test` / `make lint` / `make test-docker` | Backend unit tests / lint / real sandbox tests |
+| `make frontend` | Install, type-check, and build the frontend |
+
+### Run the worker on the host
+
+This is useful when developing the worker. It needs Python 3.11+. Start the other services, then run the worker in a virtual environment:
+
+```bash
+cp .env.example .env   # only when .env does not already exist
+make images
+make up migrate seed
+python3 -m venv .venv && source .venv/bin/activate
+python -m pip install -e 'backend[dev]'
+make worker WORKER_POOL=threads WORKER_CONCURRENCY=4
+```
+
+`make worker` loads `.env` and includes Celery Beat, so do not run the Compose `worker` and `beat` services at the same time. Stop it with Ctrl+C.
+
+### Vite development frontend
+
+The Compose frontend serves the production build on port 5173. To use Vite hot reload instead, stop that service first, install the locked dependencies, then run:
+
+```bash
+docker compose stop frontend
+cd frontend
+npm ci
+npm run dev
+```
+
+Vite listens on <http://localhost:5173> and uses `VITE_API_URL`, defaulting to `http://localhost:8000/api`. The API must allow the frontend origin in `CORS_ALLOW_ORIGINS`.
+
+## How grading works
+
+1. The API validates the submission, stores it as `PENDING`, and puts it on the queue.
+2. A worker compiles C++, Java, Go, or Rust once, in a separate container with its own limits. A build that fails gets `CE`.
+3. Each test runs in a new container that mounts the build read-only. By default grading stops at the first failed test.
+4. The worker compares the output outside the sandbox, records time and memory, and stores the verdict.
+
+| Verdict | Meaning |
+|---|---|
+| `AC` | Accepted: every test passed |
+| `WA` | Wrong Answer: the program ran, but its output was incorrect |
+| `CE` | Compile Error: the code did not compile |
+| `RE` | Runtime Error: the program crashed or exited with an error |
+| `TLE` | Time Limit Exceeded: too much CPU time, or elapsed time over three times that allowance plus one second |
+| `MLE` | Memory Limit Exceeded |
+
+**pass@k** is the estimated chance that at least one of *k* samples for a problem is accepted. It is averaged over problems that have at least *k* samples.
 
 ## Architecture
 
@@ -58,114 +175,28 @@ RabbitMQ → Celery worker → compile once → fresh Docker sandbox per test
 - **Celery Beat** periodically recovers stale queued work and finalizes batches after worker loss.
 - **React, TypeScript, and Vite** provide registration/login, problem solving, batch creation/history/live progress, submission polling/history, and the dashboard.
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for more detail.
+### Project layout
 
-## Contents
-
-- [Quickstart](#quickstart-docker-desktop-or-docker-engine)
-- [Using the application](#using-the-application)
-- [Optional local AI coach](#optional-local-ai-coach)
-- [Batch input formats](#batch-input-formats)
-- [API examples](#api-examples)
-- [Batch API reference](#batch-api-reference)
-- [Research and load-test scripts](#research-and-load-test-scripts)
-- [Configuration](#configuration)
-- [Development and verification](#development-and-verification)
-- [Security and limitations](#security-and-limitations)
-- [Deployment and upgrades](#deployment-and-upgrades)
-- [Windows & WSL2 troubleshooting](#windows--wsl2-troubleshooting)
-
-## Quickstart (Docker Desktop or Docker Engine)
-
-### Prerequisites
-
-- Docker Engine or Docker Desktop with the Compose plugin.
-- Bash (Linux, macOS, Git Bash, or WSL) for the `make images` target.
-- Python 3.11+ for a host-based worker and backend development.
-- Node.js 22.12+ and npm for frontend development. The frontend container builds using Node 22.
-- A Docker daemon accessible to the worker. Sandbox images must be built on each worker host.
-
-### Start a local stack
-
-1. Copy the example environment file. Set a private `JWT_SECRET`, admin password, and database/broker passwords before exposing the service outside a trusted local machine:
-
-   ```bash
-   cp .env.example .env
-   ```
-
-   `.env` is private local configuration and must not be committed. Values in `.env.example` are development defaults, not production credentials.
-
-2. Build all six supported language sandbox images. They run only inside Docker; the API does not execute submitted code:
-
-   ```bash
-   make images
-   ```
-
-3. Build and start PostgreSQL, RabbitMQ, Redis, the API, and the Nginx-served frontend. The command waits for service health checks:
-
-   ```bash
-   make up
-   ```
-
-4. Apply database migrations and seed the configured admin account plus 43 sample problems (including A+B):
-
-   ```bash
-   make migrate
-   make seed
-   ```
-
-5. Start one grading worker. In development, the worker runs on the host so the Docker bind-mount paths are valid. Install the backend package in the Python environment first:
-
-   ```bash
-   python -m pip install -e backend
-   make worker WORKER_POOL=threads WORKER_CONCURRENCY=4
-   ```
-
-   This development command includes Celery Beat (`-B`) to run periodic recovery. `make worker` loads the repository-root `.env` before starting Celery, including when the worker runs from `backend/`. Threads are also recommended for Windows; do not start another Beat service at the same time.
-
-   ```bash
-   # Stop with Ctrl+C when finished.
-   ```
-
-6. Optionally verify the whole pipeline (six languages, every verdict). It signs in with `ADMIN_EMAIL`/`ADMIN_PASSWORD` from the environment, or the example defaults:
-
-   ```bash
-   make smoke
-   ```
-
-7. Open the application at <http://localhost:5173>. The API is at <http://localhost:8000>; interactive API documentation is at <http://localhost:8000/docs>. API health is available at <http://localhost:8000/api/health>.
-
-`make migrate` and `make seed` execute inside the running API container; the host does not need Alembic or database client packages for those commands.
-
-### Run workers in Docker instead
-
-Use this instead of the host worker above. It starts one worker and exactly one Beat scheduler:
-
-```bash
-docker compose --profile worker up -d --build worker beat
+```text
+backend/codejudge/api/      FastAPI app: routes, validation, authentication, rate limits
+backend/codejudge/core/     Settings, database models, output comparison, verdict rules
+backend/codejudge/worker/   Celery tasks, sandbox control, and the in-container runner
+backend/scripts/            Problem catalog, reference solutions, and seeding
+backend/tests/              Unit tests and Docker integration tests
+frontend/src/               React and TypeScript app
+sandbox/                    One Dockerfile per language
+scripts/                    Image build, smoke test, benchmark, metrics, load test
+docs/                       Architecture, design decisions, and deployment
 ```
 
-The worker mounts `/var/run/docker.sock` and the sandbox work directory; Docker socket access gives the worker control over the host Docker daemon (effectively root-equivalent access). Use this only on a trusted, isolated machine. Scale workers only after reviewing [capacity configuration](#configuration). If running a host worker with `make worker`, do not also start the Compose Beat service. To stop the Compose worker profile, run `docker compose --profile worker down`.
-
-### Vite development frontend
-
-The Compose frontend serves the production build on port 5173. To use Vite hot reload instead, stop that service first, install the locked dependencies, then run:
-
-```bash
-docker compose stop frontend
-cd frontend
-npm ci
-npm run dev
-```
-
-Vite listens on <http://localhost:5173> and uses `VITE_API_URL`, defaulting to `http://localhost:8000/api`. The API must allow the frontend origin in `CORS_ALLOW_ORIGINS`.
+More detail: [Architecture](docs/ARCHITECTURE.md), [Design decisions](docs/DECISIONS.md), [Deployment](docs/DEPLOYMENT.md).
 
 ## Using the application
 
 1. Register at `/register` or sign in at `/login`.
-2. Choose a challenge from `/problems`, then open a problem such as `/problem/1`.
+2. Choose a challenge from `/problems`. Filter by difficulty, topic, or progress, search by title, or let CodeJudge pick an unsolved problem. Problems you solve yourself are ticked off; batch results do not count.
 3. Select any supported language, edit its starter code, and submit. Every problem can be solved in Python 3, C++17, JavaScript, Java, Go, or Rust.
-4. The submission page polls every second until grading completes. It displays the verdict, wall/CPU time, peak memory, per-test metrics, and your submitted code, without revealing hidden inputs or expected outputs. Compiler messages are shown for `CE`; a program's stderr is shown for `RE` only when a public sample failed. In the editor, Tab indents and Ctrl+Enter submits.
+4. Press Ctrl+Enter or **Submit solution**. The verdict and each test appear below the editor as they finish. **Full result** opens the submission page with wall and CPU time, peak memory, per-test metrics, and your code. Hidden inputs and expected outputs are never shown. Compiler messages are shown for `CE`; a program's stderr is shown for `RE` only when a public sample failed.
 5. Review history at `/submissions` and runtime, memory, pass-rate, and verdict statistics at `/dashboard`.
    The dashboard highlights overall pass rate, accepted submissions, runtime and memory summaries, recent submissions, and verdict distribution.
    Open `/verdict-guide` for the full meanings of `AC`, `WA`, `CE`, `RE`, `TLE`, and `MLE`.
@@ -251,14 +282,30 @@ Batch requests support `repeats` from 1 to 10. The server creates a separate sub
 
 The per-user batch creation rate defaults to 20 per hour. The limit on pending and running submissions defaults to 1,000 per user and may reject creation with HTTP 429. Batch jobs use RabbitMQ priority 1, while interactive single submissions use priority 5, so interactive submissions are favored when both are queued.
 
-## API examples
+## API
+
+All routes are under `/api`. Interactive documentation is at <http://localhost:8000/docs>.
+
+| Method and path | Access | Description |
+|---|---|---|
+| `GET /api/health` | Public | Service health |
+| `POST /api/auth/register`, `POST /api/auth/login` | Public | Return an access token |
+| `GET /api/problems`, `GET /api/problems/{id}` | User | List problems / show one with its public samples |
+| `POST /api/problems` | Admin | Add a problem with its tests |
+| `POST /api/submissions` | User | Submit one solution |
+| `GET /api/submissions`, `GET /api/submissions/{id}` | User | List your submissions / show one result |
+| `GET /api/stats/summary`, `GET /api/stats/models` | User | Your statistics / model comparison |
+| `GET /api/ai/status`, `POST /api/ai/coach` | User | Optional local AI coach |
+| `/api/batches...` | User | See the [batch API reference](#batch-api-reference) |
+
+### API examples
 
 Register and capture the access token:
 
 ```bash
 TOKEN=$(curl -sS -X POST http://localhost:8000/api/auth/register \
   -H 'Content-Type: application/json' \
-  -d '{"email":"user@example.com","password":"secret123"}' | python -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+  -d '{"email":"user@example.com","password":"secret123"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
 ```
 
 Get the problem list and public samples:
@@ -271,13 +318,17 @@ curl -sS http://localhost:8000/api/problems/1 \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-Admins can add a problem with its public samples and hidden cases. The new problem is immediately available to all six supported languages; each test is still run inside the language's isolated sandbox:
+Admins can add a problem with its public samples and hidden cases. Sign in as the seeded admin first. The new problem is immediately available in all six languages:
 
 ```bash
-curl -sS -X POST http://localhost:8000/api/problems \
-  -H "Authorization: Bearer $TOKEN" \
+ADMIN_TOKEN=$(curl -sS -X POST http://localhost:8000/api/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"title":"Product","statement":"Read two integers and print their product.","time_limit_ms":1000,"memory_limit_mb":128,"tests":[{"ordinal":1,"input":"3 4\n","expected_output":"12\n","is_hidden":false},{"ordinal":2,"input":"-2 5\n","expected_output":"-10\n","is_hidden":true}]}'
+  -d '{"email":"admin@example.com","password":"change-me-before-deploy"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+
+curl -sS -X POST http://localhost:8000/api/problems \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Product","statement":"Read two integers and print their product.","difficulty":"easy","topic":"Math","time_limit_ms":1000,"memory_limit_mb":128,"tests":[{"ordinal":1,"input":"3 4\n","expected_output":"12\n","is_hidden":false},{"ordinal":2,"input":"-2 5\n","expected_output":"-10\n","is_hidden":true}]}'
 ```
 
 Submit an A+B solution. The API responds with HTTP `202` and a submission ID; poll that ID for the result:
@@ -287,7 +338,7 @@ SUBMISSION_ID=$(curl -sS -X POST http://localhost:8000/api/submissions \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"problem_id":1,"language_id":"python3","source_code":"print(sum(map(int, input().split())))"}' \
-  | python -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
 
 curl -sS "http://localhost:8000/api/submissions/$SUBMISSION_ID" \
   -H "Authorization: Bearer $TOKEN"
@@ -307,7 +358,7 @@ The UI also accepts `/submissions` as an alias for submission create/read/list r
 
 ### Batch API
 
-All routes below are under `/api`. Authenticate with a bearer access token, returned by `POST /api/auth/register` or `POST /api/auth/login`. For local development, the first registered user is assigned the admin role; `make seed` creates the configured admin account and demo problems.
+All routes below are under `/api`. Authenticate with a bearer access token, returned by `POST /api/auth/register` or `POST /api/auth/login`. `make seed` creates the admin account; on an unseeded development database, the first registered user becomes the admin instead.
 
 Create a batch with JSON items. CSV and JSONL files can also be uploaded in the UI or passed to the benchmark script:
 
@@ -316,7 +367,7 @@ BATCH_ID=$(curl -sS -X POST http://localhost:8000/api/batches \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"name":"example","model_name":"model-x","repeats":1,"items":[{"problem_id":1,"language_id":"python3","source_code":"print(sum(map(int, input().split())))","sample_id":"sample-1"}]}' \
-  | python -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
 
 curl -sS "http://localhost:8000/api/batches/$BATCH_ID" \
   -H "Authorization: Bearer $TOKEN"
@@ -362,7 +413,16 @@ curl -sS -X POST "http://localhost:8000/api/batches/$BATCH_ID/rerun-failed" \
 
 ## Seed data and research scripts
 
-`make seed` creates the admin account using `ADMIN_EMAIL` and `ADMIN_PASSWORD` if it does not exist, then seeds 43 problems with public samples and hidden test cases. Set these variables in `.env` before seeding if you need different credentials. Expected outputs are checked against the reference solutions in `backend/scripts/reference_solutions.py`, which also generate larger hidden tests. Seed is safe to rerun: existing users, problems, and test cases are retained; missing problems and test cases are added.
+`make seed` creates the admin account from `ADMIN_EMAIL` and `ADMIN_PASSWORD` if it does not exist, then adds 110 problems with public samples and hidden tests. It is safe to rerun: existing users, problems, and tests are kept, missing ones are added, and the difficulty and topic of the built-in problems are refreshed.
+
+Every hidden answer comes from, or is checked against, a reference solution. Reference solutions for problems with generated tests are in turn checked against independent brute-force versions in `backend/tests/test_problem_catalog.py`.
+
+### Add your own problems
+
+- **On a running server:** send `POST /api/problems` as an admin (see [API examples](#api-examples)). `difficulty` is `easy`, `medium`, or `hard` and defaults to `medium`; `topic` defaults to `General`.
+- **In the built-in catalog:** add a `CatalogProblem` with a statement, a reference solution, samples, and hidden inputs to `backend/scripts/problem_catalog.py`. If its inputs are generated, also add a brute-force check to `backend/tests/test_problem_catalog.py`. Then run `make test` and `make up seed`.
+
+### Research scripts
 
 The scripts under `scripts/` authenticate, submit batch workloads, poll them to completion, export result CSV, and calculate per-model metrics. Set credentials in the environment rather than passing them on a shared command line:
 
@@ -452,21 +512,11 @@ npm test
 npm run build
 ```
 
-To rebuild and start the local stack from scratch:
-
-```bash
-cp .env.example .env  # only when .env does not already exist
-make images
-make up
-make migrate
-make seed
-```
-
 ## Security and limitations
 
 - Never execute submitted code on the API host or in the API process. Only sandbox containers execute solutions.
 - Sandboxes have networking disabled and are configured with memory, CPU, PID, filesystem, and process limits. Expected outputs are compared outside the sandbox. Report files are created by the worker in a directory the submission cannot modify, and the worker never follows links when reading them.
-- The time limit applies to CPU time, so a busy host does not fail a correct solution. Elapsed time is capped separately at three times the limit plus one second, which stops programs that sleep or block.
+- The time limit applies to CPU time, so a busy host does not fail a correct solution. JavaScript and Java get one extra second, because Node.js and the JVM use that time to start before your code runs. Elapsed time is capped separately at three times the CPU allowance plus one second, which stops programs that sleep or block.
 - Hidden tests remain in the database/worker and are not returned by API endpoints.
 - Docker shares the host kernel. For stronger isolation, consider a supported runtime such as gVisor or a microVM design such as Firecracker.
 - Wall-clock measurements vary with machine load; use repeats and report medians. Reported memory has a floor of about 10 MB, inherited from the sandbox runner.
@@ -533,13 +583,13 @@ docker compose up -d api frontend
 docker compose --profile worker up -d --build worker beat
 ```
 
-The queue deletion is only needed when upgrading an existing queue that was declared without priority support. The new queue declaration uses `x-max-priority=10`; interactive submissions have priority 5 and batch submissions priority 1. Do not delete the queue for normal restarts or on a fresh install. The additive batch migration advances to `20261101_0002`.
+The queue deletion is only needed when upgrading an existing queue that was declared without priority support. The new queue declaration uses `x-max-priority=10`; interactive submissions have priority 5 and batch submissions priority 1. Do not delete the queue for normal restarts or on a fresh install. The migrations are additive; the latest is `20261224_0003`, which adds problem difficulty and topic. Run `make seed` afterwards to label existing problems and add the new ones.
 
 The easiest way to check service state is `docker compose ps`; API and frontend health checks should be healthy. Confirm the API responds at `/api/health`, the worker consumes the `codejudge` queue, and Beat is running once. For full deployment guidance and capacity trade-offs, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 GitHub Actions runs backend lint/tests, frontend tests/build/audit, and a full-stack job that builds every sandbox image, runs the sandbox tests, and smoke-tests the Compose stack. Optional SSH deployment from `main` requires the repository variable `DEPLOY_ENABLED=true` and the `DEPLOY_HOST`, `DEPLOY_USER`, and `DEPLOY_SSH_KEY` secrets; see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) before enabling it.
 
-## Windows & WSL2 Troubleshooting
+## Windows & WSL2 troubleshooting
 
 - **Line endings:** Git must check out repository text files with LF (Linux) line endings. CRLF files can prevent Linux Docker sandbox runner scripts from starting correctly and can surface as Runtime Error verdicts. The repository's `.gitattributes` enforces LF; in WSL, set `git config --global core.autocrlf false` and, if needed, re-normalize tracked files with `git add --renormalize .`.
 - **Resource constraints:** On machines with 8 GB RAM or less, set `MAX_PARALLEL_CONTAINERS=1` in `.env` and start the host worker with `WORKER_CONCURRENCY=1`. Limiting both concurrent sandboxes and worker tasks helps prevent out-of-memory kills and swap-induced Time Limit Exceeded (TLE) verdicts.

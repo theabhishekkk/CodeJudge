@@ -57,7 +57,7 @@ The frontend container listens on port 80 (published as host port 5173). Place b
 
 Run `make images` on every worker host: the runner contract changed and images are now tagged `:2`. If PostgreSQL still uses the old anonymous Compose volume, copy it to `postgres_data` first, as described in the README.
 
-The batch migration is additive and advances Alembic to `20261101_0002`. Back up PostgreSQL first. Pause API publishing and workers during the broker queue change:
+The migrations are additive; the latest is `20261224_0003`, which adds problem difficulty and topic. Run the seed script afterwards to label existing problems and add new ones. Back up PostgreSQL first. Pause API publishing and workers during the broker queue change:
 
 ```bash
 docker compose stop api
