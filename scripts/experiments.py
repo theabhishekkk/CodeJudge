@@ -2,7 +2,8 @@
 
     correctness   Reference solutions must pass, and known-bad programs must fail
     scaling       Throughput with 1 to N single-task workers
-    load          Verdict stability: CPU-time limit against a wall-clock limit
+    load          Verdict stability: wall-clock limit, CPU-time limit, and confirmed timeouts
+    coordination  Capacity of the API, queue, and database with emulated sandboxes
     fault         Kill a worker in the middle of a batch, with and without retries
     models        Grade generated samples and report pass@k
 
@@ -59,6 +60,10 @@ def start_workers(count: int, **settings: str) -> None:
         "up", "--detach", "--no-deps", "--scale", f"worker={count}", "worker",
         env={"WORKER_CONCURRENCY": "1", "MAX_PARALLEL_CONTAINERS": "64", **settings},
     )
+    wait_for_consumers(count)
+
+
+def wait_for_consumers(count: int) -> None:
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
         listing = compose("exec", "-T", "rabbitmq", "rabbitmqctl", "-q", "list_queues", "name", "consumers")
@@ -161,11 +166,44 @@ def load(client: ApiClient, args: argparse.Namespace) -> dict[str, Any]:
     random.Random(args.repeat).shuffle(order)
     runs = []
     for count in order:
-        start_workers(count)
-        run_batch(client, items(iterations, 2 * count), "warm-up")
-        rows = run_batch(client, items(iterations, args.count), "load")
-        runs.append({"workers": count, "repeat": args.repeat, "rows": rows})
+        for confirm in (False, True):
+            start_workers(count, CONFIRM_TIMEOUTS=str(confirm).lower())
+            run_batch(client, items(iterations, count), "warm-up")
+            rows = run_batch(client, items(iterations, args.count), "load")
+            runs.append({"workers": count, "repeat": args.repeat, "confirm": confirm, "rows": rows})
     return {"limit_ms": BURNER_LIMIT_MS, "iterations": iterations, "runs": runs}
+
+
+def coordination(client: ApiClient, args: argparse.Namespace) -> dict[str, Any]:
+    """Find where the shared services saturate, using workers that sleep instead of running code.
+
+    One machine cannot show how many worker hosts the queue and database can feed. Emulated
+    sandboxes use no CPU, so the number of slots can grow far beyond this host's cores.
+    """
+    base = benchmark_items(client, "humaneval", "reference", args.limit)
+    compose("rm", "--stop", "--force", "worker")
+    runs = []
+    for slots in (8, 16, 32, 64, 128):
+        # Eight processes at every size, so only the number of slots changes.
+        names = [f"emulated-{index}" for index in range(8)]
+        try:
+            for name in names:
+                compose(
+                    "run", "--detach", "--no-deps", "--name", name,
+                    "--volume", f"{ROOT / 'scripts'}:/experiments:ro", "--env", "PYTHONPATH=/experiments",
+                    "--env", f"EMULATED_SANDBOX_MS={args.sandbox_ms}", "worker",
+                    "celery", "-A", "emulated_worker:celery_app", "worker", "--loglevel=warning",
+                    "--queues=codejudge", "--pool=threads", f"--concurrency={slots // 8}", f"--hostname={name}@%h",
+                )
+            wait_for_consumers(8)
+            # Enough work for about 20 seconds at the ideal rate.
+            count = max(len(base), int(slots * 20_000 / args.sandbox_ms))
+            items = [{**base[index % len(base)], "sample_id": f"s{index}"} for index in range(count)]
+            rows = run_batch(client, items, "coordination")
+        finally:
+            subprocess.run(["docker", "rm", "--force", *names], check=False, capture_output=True)
+        runs.append({"slots": slots, "repeat": args.repeat, "rows": rows})
+    return {"sandbox_ms": args.sandbox_ms, "runs": runs}
 
 
 def fault(client: ApiClient, args: argparse.Namespace) -> dict[str, Any]:
@@ -235,9 +273,19 @@ def environment() -> dict[str, Any]:
     }
 
 
+EXPERIMENTS = {
+    "correctness": correctness,
+    "scaling": scaling,
+    "load": load,
+    "coordination": coordination,
+    "fault": fault,
+    "models": models,
+}
+
+
 def _arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("experiment", choices=("correctness", "scaling", "load", "fault", "models"))
+    parser.add_argument("experiment", choices=tuple(EXPERIMENTS))
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--api", default=os.environ.get("CODEJUDGE_API_URL", "http://localhost:8000/api"))
     parser.add_argument("--workers", type=int, default=4)
@@ -245,6 +293,7 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--repeat", type=int, default=1, help="Index of this repetition")
     parser.add_argument("--limit", type=int, help="Use only the first N benchmark tasks")
     parser.add_argument("--count", type=int, default=48, help="Submissions per worker count (load)")
+    parser.add_argument("--sandbox-ms", type=int, default=330, help="Emulated sandbox time (coordination)")
     parser.add_argument("--samples", type=Path, nargs="+", default=[], help="Generated sample files (models)")
     parser.add_argument("--check", action="store_true", help="Exit with an error on any wrong verdict (correctness)")
     return parser.parse_args()
@@ -254,8 +303,7 @@ def run() -> int:
     args = _arguments()
     client = ApiClient(args.api)
     login_from_environment(client, None, None)
-    experiment = {"correctness": correctness, "scaling": scaling, "load": load, "fault": fault, "models": models}
-    result = experiment[args.experiment](client, args)
+    result = EXPERIMENTS[args.experiment](client, args)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     payload = {"experiment": args.experiment, "environment": environment(), **result}
     args.out.write_text(json.dumps(payload, indent=1) + "\n", encoding="utf-8")

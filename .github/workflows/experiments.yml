@@ -4,10 +4,10 @@ name: Experiments
 on:
   workflow_dispatch:
     inputs:
-      engine:
-        description: Run the engine experiments
-        type: boolean
-        default: true
+      experiments:
+        description: Engine experiments to repeat five times, as a JSON list ([] for none)
+        type: string
+        default: '["correctness", "scaling", "load", "coordination", "fault"]'
       models:
         description: Generate and grade model samples
         type: boolean
@@ -24,17 +24,15 @@ env:
 
 jobs:
   engine:
-    if: inputs.engine
+    if: inputs.experiments != '[]'
     name: ${{ matrix.experiment }} ${{ matrix.repeat }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        experiment: [scaling, load, fault]
+        experiment: ${{ fromJSON(inputs.experiments) }}
         repeat: [1, 2, 3, 4, 5]
-        include:
-          - { experiment: correctness, repeat: 1 }
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/stack
