@@ -57,7 +57,7 @@ The frontend container listens on port 80 (published as host port 5173). Place b
 
 Run `make images` on every worker host: the runner contract changed and images are now tagged `:2`. If PostgreSQL still uses the old anonymous Compose volume, copy it to `postgres_data` first, as described in the README.
 
-The migrations are additive; the latest is `20261224_0003`, which adds problem difficulty and topic. Run the seed script afterwards to label existing problems and add new ones. Back up PostgreSQL first. Pause API publishing and workers during the broker queue change:
+The migrations are additive; the latest is `20261224_0004`, which adds benchmark tasks and attempt counts. Run the seed script afterwards to label existing problems and add new ones. Back up PostgreSQL first. Pause API publishing and workers during the broker queue change:
 
 ```bash
 docker compose stop api
@@ -84,6 +84,8 @@ All settings are environment-backed. The API loads the private `.env`; Compose p
 | `MAX_ACTIVE_SUBMISSIONS_PER_USER` | `1000` | Cap on a user's pending/running submissions |
 | `BATCH_REQUEST_MAX_BYTES` | `20971520` | Maximum batch request body (20 MiB) |
 | `BATCH_STALE_PENDING_SECONDS` | `120` | Age before the sweeper republishes pending work |
+| `WORKER_LOST_SECONDS` | `90` | Age after which running work without a live worker lease is requeued |
+| `SUBMISSION_MAX_ATTEMPTS` | `3` | Attempts before lost work becomes `ERROR` |
 | `WORKER_CONCURRENCY` | CPU count, capped at `4` | Celery concurrency per worker instance |
 | `MAX_PARALLEL_CONTAINERS` | 2 x CPU count | Concurrent sandbox cap shared by workers on one host |
 | `WORKER_HOST_ID` | Hostname | Redis capacity-lease scope; use the same value for all worker instances on one physical host and a distinct value on each host |

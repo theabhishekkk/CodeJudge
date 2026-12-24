@@ -17,4 +17,7 @@
 - Progress counts only submissions made one at a time. Batches usually hold model output, so counting them would mark problems as solved that the user never tried.
 - Hidden inputs are generated from a seed derived from the problem title. The tests are identical on every machine, and adding a problem does not change the others.
 - Fonts are bundled with the frontend, so the UI works offline and sends no requests to third parties.
+- Lost work is retried, not failed. Grading is idempotent, and an `ERROR` caused by our own infrastructure would silently shrink a model's sample. The attempt limit stops a submission that keeps taking workers down.
+- Function-style tests report success with a random token rather than an exit code, because `sys.exit(0)` in generated code would otherwise count as a pass.
+- Benchmark files are downloaded and checked against pinned hashes instead of being copied into the repository.
 - JavaScript and Java get one extra second of CPU time. On a busy host Node.js alone can use a full second to start, so correct solutions were failing one-second limits.

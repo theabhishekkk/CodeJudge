@@ -1,0 +1,113 @@
+# Reproduces the measurements in paper/. Start it by hand from the Actions tab.
+name: Experiments
+
+on:
+  workflow_dispatch:
+    inputs:
+      engine:
+        description: Run the engine experiments
+        type: boolean
+        default: true
+      models:
+        description: Generate and grade model samples
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  BATCH_RATE_PER_HOUR: '100000'
+  MAX_ACTIVE_SUBMISSIONS_PER_USER: '100000'
+  CODEJUDGE_EMAIL: admin@example.com
+  CODEJUDGE_PASSWORD: change-me-before-deploy
+
+jobs:
+  engine:
+    if: inputs.engine
+    name: ${{ matrix.experiment }} ${{ matrix.repeat }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        experiment: [scaling, load, fault]
+        repeat: [1, 2, 3, 4, 5]
+        include:
+          - { experiment: correctness, repeat: 1 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/stack
+      - run: >
+          python3 scripts/experiments.py ${{ matrix.experiment }} --repeat ${{ matrix.repeat }}
+          --out results/${{ matrix.experiment }}-${{ matrix.repeat }}.json
+          ${{ matrix.experiment == 'load' && '--worker-counts 1 2 4 8 16' || '' }}
+      - name: Service logs
+        if: failure()
+        run: docker compose --profile worker logs --tail 200
+      - uses: actions/upload-artifact@v7
+        with:
+          name: result-${{ matrix.experiment }}-${{ matrix.repeat }}
+          path: results/
+
+  generate:
+    if: inputs.models
+    name: ${{ matrix.model.name }} ${{ matrix.dataset }} ${{ matrix.shard }}/4
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        model:
+          - { name: 'qwen2.5-coder:0.5b', slug: qwen2.5-coder-0.5b }
+          - { name: 'qwen2.5-coder:1.5b', slug: qwen2.5-coder-1.5b }
+          - { name: 'deepseek-coder:1.3b', slug: deepseek-coder-1.3b }
+          - { name: 'llama3.2:1b', slug: llama3.2-1b }
+        dataset: [humaneval]
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start Ollama
+        run: |
+          docker run -d --name ollama -p 127.0.0.1:11434:11434 ollama/ollama:latest
+          timeout 60 sh -c 'until curl -sf http://127.0.0.1:11434/api/version; do sleep 1; done'
+          docker exec ollama ollama pull '${{ matrix.model.name }}'
+      - name: Generate samples
+        run: >
+          python3 scripts/generate_samples.py --dataset ${{ matrix.dataset }} --model '${{ matrix.model.name }}'
+          --samples 5 --temperature 0.8 --shard ${{ matrix.shard }}/4
+          --out samples/${{ matrix.model.slug }}-${{ matrix.dataset }}-${{ matrix.shard }}.jsonl
+      - name: Record the model version
+        run: |
+          curl -sf http://127.0.0.1:11434/api/tags > 'samples/${{ matrix.model.slug }}-model.json'
+          curl -sf http://127.0.0.1:11434/api/version
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: samples-${{ matrix.model.slug }}-${{ matrix.dataset }}-${{ matrix.shard }}
+          path: samples/
+
+  models:
+    needs: generate
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: samples-*
+          path: parts
+      - name: Merge shards
+        run: |
+          mkdir -p results/samples
+          for slug in qwen2.5-coder-0.5b qwen2.5-coder-1.5b deepseek-coder-1.3b llama3.2-1b; do
+            cat parts/samples-$slug-humaneval-*/$slug-humaneval-*.jsonl > results/samples/$slug-humaneval.jsonl
+            cp parts/samples-$slug-humaneval-1/$slug-model.json results/samples/
+          done
+          wc -l results/samples/*.jsonl
+      - uses: ./.github/actions/stack
+      - run: python3 scripts/experiments.py models --samples results/samples/*.jsonl --out results/models.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: result-models
+          path: results/

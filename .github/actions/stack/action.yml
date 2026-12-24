@@ -1,0 +1,14 @@
+name: Start CodeJudge
+description: Start the full stack with the Python sandbox image and both benchmarks imported
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        cp .env.example .env
+        # Compose reads these from .env; the job's environment raises the interactive limits.
+        sed -i "s/^BATCH_RATE_PER_HOUR=.*/BATCH_RATE_PER_HOUR=${BATCH_RATE_PER_HOUR}/" .env
+        sed -i "s/^MAX_ACTIVE_SUBMISSIONS_PER_USER=.*/MAX_ACTIVE_SUBMISSIONS_PER_USER=${MAX_ACTIVE_SUBMISSIONS_PER_USER}/" .env
+        bash scripts/build_images.sh python
+        make up migrate seed benchmarks
+        docker compose --profile worker up -d --build worker beat

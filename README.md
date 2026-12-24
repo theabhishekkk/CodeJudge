@@ -44,6 +44,7 @@ CodeJudge answers two questions:
 - [Using the application](#using-the-application)
 - [Batch input formats](#batch-input-formats)
 - [API](#api)
+- [Evaluate a code LLM](#evaluate-a-code-llm)
 - [Seed data and research scripts](#seed-data-and-research-scripts)
 - [Configuration](#configuration)
 - [Development and verification](#development-and-verification)
@@ -62,7 +63,8 @@ CodeJudge answers two questions:
 | **Coding workspace** | Editor with syntax highlighting and auto-indent, saved drafts, results next to your code, solved tracking, and light and dark themes |
 | **Batch runs** | Source files, JSONL, JSON, or CSV; live progress, filters, cancel, re-run failed items, and CSV export |
 | **Model comparison** | Pass rate, pass@1/5/10, verdict mix, and median accepted time per model |
-| **Resilience** | Queued work survives a worker crash, stuck submissions are closed, and interactive submissions run ahead of batches |
+| **Code LLM benchmarks** | HumanEval and MBPP graded with their own assertions, and a generator for any OpenAI-compatible model server |
+| **Resilience** | Work lost in a worker crash is graded again automatically, and interactive submissions run ahead of batches |
 | **Research scripts** | Command-line benchmark, metrics, and load-test tools |
 | **Optional AI coach** | Hints, explanations, and reviews from a local Ollama model; off by default |
 
@@ -112,6 +114,7 @@ Stop everything with `make down`. Your data stays in the `postgres_data` volume.
 | `make up` / `make down` | Start the services without a worker / stop everything and keep the data |
 | `make images` | Build the six sandbox images |
 | `make migrate` / `make seed` | Apply database migrations / add the admin account, problems, and tests |
+| `make benchmarks` | Import HumanEval and MBPP |
 | `make worker` | Run a worker on the host instead of in Docker |
 | `make smoke` | Check six languages and every verdict on the running stack |
 | `make test` / `make lint` / `make test-docker` | Backend unit tests / lint / real sandbox tests |
@@ -221,6 +224,7 @@ RabbitMQ → Celery worker → compile once → fresh Docker sandbox per test
 
 ```text
 backend/codejudge/api/      FastAPI app: routes, validation, authentication, rate limits
+backend/codejudge/bench/    HumanEval and MBPP loading, and assembly of model replies
 backend/codejudge/core/     Settings, database models, output comparison, verdict rules
 backend/codejudge/worker/   Celery tasks, sandbox control, and the in-container runner
 backend/scripts/            Problem catalog, reference solutions, and seeding
@@ -332,7 +336,7 @@ All routes are under `/api`. Interactive documentation is at <http://localhost:8
 |---|---|---|
 | `GET /api/health` | Public | Service health |
 | `POST /api/auth/register`, `POST /api/auth/login` | Public | Return an access token |
-| `GET /api/problems`, `GET /api/problems/{id}` | User | List problems / show one with its public samples |
+| `GET /api/problems?dataset=`, `GET /api/problems/{id}` | User | List problems, or one benchmark's tasks / show one with its public samples |
 | `POST /api/problems` | Admin | Add a problem with its tests |
 | `POST /api/submissions` | User | Submit one solution |
 | `GET /api/submissions`, `GET /api/submissions/{id}` | User | List your submissions / show one result |
@@ -433,7 +437,7 @@ Batch endpoints also support cancellation (`POST /api/batches/{id}/cancel`), re-
 | `POST /api/batches/{id}/cancel` | Cancel pending rows; rows already running are allowed to finish |
 | `POST /api/batches/{id}/rerun-failed` | Create a new batch containing errored or non-AC completed items |
 | `GET /api/stats/summary?batch_id={id}` | Return regular statistics scoped to an owned batch |
-| `GET /api/stats/models` | Compare your models by pass rate and pass@1/5/10; only `COMPLETED` submissions count |
+| `GET /api/stats/models?dataset=humaneval` | Compare your models by pass rate and pass@1/5/10, optionally on one benchmark; only `COMPLETED` submissions count |
 
 `GET /api/batches/{id}/items` accepts `limit` (1–100), `offset` (0 or higher), `verdict`, `status`, `problem_id`, `language_id`, `sort`, and `include_code`. Supported sort fields are `created_at`, `status`, `verdict`, `problem_id`, `language_id`, `wall_ms`, and `memory_kb`; prefix a field with `-` for descending order (for example `sort=-wall_ms`). `include_code` defaults to false. CSV export includes submission identifiers, model/sample metadata, repeat index, verdict/status, resource measurements, timestamps, and bounded error detail; it does not export source code or hidden test inputs.
 
@@ -452,6 +456,37 @@ curl -sS -X POST "http://localhost:8000/api/batches/$BATCH_ID/cancel" \
 curl -sS -X POST "http://localhost:8000/api/batches/$BATCH_ID/rerun-failed" \
   -H "Authorization: Bearer $TOKEN"
 ```
+
+## Evaluate a code LLM
+
+With the stack running, import the benchmarks once, generate samples, and grade them:
+
+```bash
+make benchmarks
+export CODEJUDGE_EMAIL=admin@example.com CODEJUDGE_PASSWORD='your-password'
+
+python scripts/generate_samples.py --dataset humaneval --model qwen2.5-coder:1.5b \
+  --samples 5 --temperature 0.8 --out samples.jsonl
+python scripts/benchmark.py --dataset humaneval --input samples.jsonl --model-name qwen2.5-coder-1.5b
+python scripts/metrics.py
+```
+
+- **Generate:** `--base-url` accepts any OpenAI-compatible server and defaults to a local Ollama at `http://localhost:11434/v1`. Set `LLM_API_KEY` for a hosted one. Every line records the raw response, seed, and sampling settings, and an interrupted run resumes.
+- **Grade:** `--dataset` accepts any JSONL file with `task_id` and `completion`, the format HumanEval uses, so published samples work too. A completion may be a chat reply, a whole function, or only its body.
+- **Compare:** choose the benchmark on the `/models` page. `metrics.py` adds 95% bootstrap intervals to each pass@k.
+
+| Dataset | Tasks | Notes |
+|---|---:|---|
+| `humaneval` | 164 | [HumanEval](https://github.com/openai/human-eval), MIT license |
+| `mbpp` | 427 | [Sanitized MBPP](https://github.com/google-research/google-research/tree/master/mbpp), CC BY 4.0. The prompt shows the first assertion; the others stay hidden |
+
+The files are downloaded from the authors' repositories and must match a pinned SHA-256 hash. These tasks support Python only and are kept out of the practice catalog; list them with `GET /api/problems?dataset=humaneval`.
+
+A function passes only if a random token appears after all assertions, so exiting early or printing does not count. The assertions do run in the same process as the solution, as in the original harnesses. That is safe for the host, but code written to cheat could read them.
+
+### Reproduce the paper's experiments
+
+`scripts/experiments.py` measures correctness, scaling, verdict stability under load, and recovery from a killed worker. The **Experiments** workflow in GitHub Actions runs all of it. The data, the tables built from it, and the paper are in [`paper/`](paper/).
 
 ## Seed data and research scripts
 
@@ -480,7 +515,7 @@ python scripts/load_test.py --count 120 --problem-id 1
 
 `benchmark.py` accepts `--api`, `--email`, `--password`, `--input`, `--batch-name`, `--model-name`, `--repeats` (1–10), `--out`, and `--poll-interval`. Credentials may instead be supplied with `CODEJUDGE_EMAIL` and `CODEJUDGE_PASSWORD`; `CODEJUDGE_API_URL` defaults to `http://localhost:8000/api`. The script chunks requests to both item-count and request-body limits, waits until all submitted batches are terminal, and combines their authenticated CSV exports.
 
-`metrics.py` accepts `--input` (default `results.csv`) and `--out` (default `metrics.csv`). It groups rows by `model_name` and reports pass rate, pass@1/5/10 when each problem has enough samples, verdict counts, median/P95 wall time and memory (all submissions and accepted submissions), throughput, and median queue wait. If the input contains fewer than k samples for a problem, that problem is omitted from pass@k for that k.
+`metrics.py` accepts `--input` (default `results.csv`) and `--out` (default `metrics.csv`). It groups rows by `model_name` and reports pass rate, pass@1/5/10 when each problem has enough samples, 95% bootstrap intervals, verdict counts, median/P95 wall time and memory (all submissions and accepted submissions), throughput, and median queue wait. If the input contains fewer than k samples for a problem, that problem is omitted from pass@k for that k.
 
 `load_test.py` accepts `--api`, `--email`, `--password`, `--count`, `--problem-id`, `--language`, `--batch-name`, and `--poll-interval`. It generates a synthetic mix of accepted, wrong-answer, and runtime-error solutions; it does not generate TLE/MLE cases. Run it only against an environment where you are authorized to create submissions. A 120-sample demo is also available in the UI and includes intended AC, WA, RE, TLE, and MLE examples.
 
@@ -506,6 +541,8 @@ Copy `.env.example` to `.env` for local Compose runs. Keep `.env` private and ne
 | `MAX_ACTIVE_SUBMISSIONS_PER_USER` | `1000` | Maximum pending plus running submissions for each user |
 | `BATCH_REQUEST_MAX_BYTES` | `20971520` | Maximum HTTP batch-create request body (20 MiB) |
 | `BATCH_STALE_PENDING_SECONDS` | `120` | Minimum pending age before the periodic recovery sweep republishes a task |
+| `WORKER_LOST_SECONDS` | `90` | Age after which running work without a live worker is graded again; at least 70 |
+| `SUBMISSION_MAX_ATTEMPTS` | `3` | Attempts before work that keeps losing its worker becomes `ERROR` |
 | `AI_ENABLED` | `false` | Enable the optional local Ollama coach |
 | `AI_OLLAMA_URL` | `http://ollama:11434` | Local Ollama base URL; non-local hosts are rejected |
 | `AI_OLLAMA_MODEL` | `qwen2.5-coder:3b` | Model tag already pulled into the Ollama service |
@@ -625,7 +662,7 @@ docker compose up -d api frontend
 docker compose --profile worker up -d --build worker beat
 ```
 
-The queue deletion is only needed when upgrading an existing queue that was declared without priority support. The new queue declaration uses `x-max-priority=10`; interactive submissions have priority 5 and batch submissions priority 1. Do not delete the queue for normal restarts or on a fresh install. The migrations are additive; the latest is `20261224_0003`, which adds problem difficulty and topic. Run `make seed` afterwards to label existing problems and add the new ones.
+The queue deletion is only needed when upgrading an existing queue that was declared without priority support. The new queue declaration uses `x-max-priority=10`; interactive submissions have priority 5 and batch submissions priority 1. Do not delete the queue for normal restarts or on a fresh install. The migrations are additive; the latest is `20261224_0004`, which adds benchmark tasks and attempt counts. Run `make seed` afterwards to label existing problems and add the new ones.
 
 The easiest way to check service state is `docker compose ps`; API and frontend health checks should be healthy. Confirm the API responds at `/api/health`, the worker consumes the `codejudge` queue, and Beat is running once. For full deployment guidance and capacity trade-offs, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 

@@ -66,6 +66,13 @@ jobs:
         run: make start
       - name: Smoke test six languages and every verdict
         run: make smoke
+      - name: Grade benchmark reference solutions
+        env:
+          CODEJUDGE_EMAIL: admin@example.com
+          CODEJUDGE_PASSWORD: change-me-before-deploy
+        run: |
+          make benchmarks
+          python scripts/experiments.py correctness --limit 30 --check --out /tmp/correctness.json
       - name: Service logs
         if: failure()
         run: docker compose --profile worker logs --tail 200
