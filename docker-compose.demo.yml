@@ -1,0 +1,31 @@
+# A temporary public demo from a laptop, started by scripts/demo.ps1. The Cloudflare quick tunnel
+# gives it a random HTTPS address. No port is published, and the data is separate from development.
+name: codejudge-demo
+
+services:
+  postgres:
+    ports: !reset []
+  rabbitmq:
+    ports: !reset []
+  redis:
+    ports: !reset []
+  api:
+    ports: !reset []
+    environment:
+      APP_ENV: prod
+  frontend:
+    ports: !reset []
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      DOMAIN: ":80"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      - api
+      - frontend
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate --url http://caddy:80
+    depends_on:
+      - caddy

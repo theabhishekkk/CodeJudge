@@ -39,6 +39,17 @@ The optional Compose worker profile mounts `/var/run/docker.sock`, which grants 
 
 Scale workers as required, but do not scale Beat. On a host-based development setup, `make worker` embeds Beat for convenience; use a separate Beat process in production.
 
+## Demo from a Windows laptop
+
+For a live demo, `scripts/demo.ps1` runs the full stack on a laptop and shares it through a free [Cloudflare quick tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/). It needs no account, card, or domain, only [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\demo.ps1         # start, prints the address and admin sign-in
+powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 -Stop   # stop, keeps the data
+```
+
+The first start downloads several gigabytes, so do it well before the demo. Every start creates a new address, which works while the laptop is awake. Anyone who has the address can register and run code in the sandboxes, so stop the demo afterwards. The demo keeps its own database and passwords (`.env.demo`), separate from development.
+
 ## One public server (for example Oracle Cloud Always Free)
 
 `scripts/setup_server.sh` installs everything on one Ubuntu machine: Docker, all services, workers, and HTTPS through Caddy. CI runs it on an ARM machine, the processor type of Oracle's free `VM.Standard.A1.Flex` shape. Use a machine that has no other purpose, because the worker controls Docker on it.
