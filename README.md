@@ -37,7 +37,10 @@ CodeJudge answers two questions:
 ## Contents
 
 - [Features](#features)
+- [Choose how to run it](#choose-how-to-run-it)
 - [Quickstart](#quickstart)
+- [Share a demo from a Windows laptop](#share-a-demo-from-a-windows-laptop)
+- [Install on a public server](#install-on-a-public-server)
 - [Back up, move, or remove CodeJudge](#back-up-move-or-remove-codejudge)
 - [How grading works](#how-grading-works)
 - [Architecture](#architecture)
@@ -45,6 +48,7 @@ CodeJudge answers two questions:
 - [Batch input formats](#batch-input-formats)
 - [API](#api)
 - [Evaluate a code LLM](#evaluate-a-code-llm)
+- [Reproduce the paper](#reproduce-the-paper)
 - [Seed data and research scripts](#seed-data-and-research-scripts)
 - [Configuration](#configuration)
 - [Development and verification](#development-and-verification)
@@ -67,6 +71,17 @@ CodeJudge answers two questions:
 | **Resilience** | Work lost in a worker crash is graded again automatically, and interactive submissions run ahead of batches |
 | **Research scripts** | Command-line benchmark, metrics, and load-test tools |
 | **Optional AI coach** | Hints, explanations, and reviews from a local Ollama model; off by default |
+
+## Choose how to run it
+
+| Goal | Command | Details |
+|---|---|---|
+| Use it on your own computer | `make start` | [Quickstart](#quickstart) |
+| Show it to others from a Windows laptop, free and without an account | `scripts\demo.ps1` | [Share a demo](#share-a-demo-from-a-windows-laptop) |
+| Run it permanently on one Linux server with HTTPS | `sudo bash scripts/setup_server.sh` | [Public server](#install-on-a-public-server) |
+| Score a code model on HumanEval or MBPP | `scripts/generate_samples.py`, `scripts/benchmark.py` | [Evaluate a code LLM](#evaluate-a-code-llm) |
+| Change the code and test it | `make test`, `make lint`, `make frontend` | [Development](#development-and-verification) |
+| Repeat the paper's experiments | `scripts/experiments.py` | [Reproduce the paper](#reproduce-the-paper) |
 
 ## Quickstart
 
@@ -102,7 +117,16 @@ Check the whole pipeline (needs Python 3; it signs in with the admin account fro
 make smoke
 ```
 
-Stop everything with `make down`. Your data stays in the `postgres_data` volume.
+Everyday commands:
+
+```bash
+docker compose --profile worker ps               # what is running
+docker compose --profile worker logs -f worker   # follow the worker's log (Ctrl+C to leave)
+make down                                        # stop everything, keep the data
+make start                                       # start again
+```
+
+Your data stays in the `postgres_data` volume.
 
 > **Trust boundary:** the worker container mounts `/var/run/docker.sock`, which gives it root-equivalent control of the Docker host. Use this setup on a trusted machine, and read [Deployment](docs/DEPLOYMENT.md) before exposing CodeJudge to the internet.
 
@@ -147,6 +171,58 @@ npm run dev
 ```
 
 Vite listens on <http://localhost:5173> and uses `VITE_API_URL`, defaulting to `http://localhost:8000/api`. The API must allow the frontend origin in `CORS_ALLOW_ORIGINS`.
+
+## Share a demo from a Windows laptop
+
+`scripts/demo.ps1` runs the full stack and gives it a temporary public HTTPS address through a [Cloudflare quick tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/). It needs no Cloudflare account, card, or domain.
+
+**1. Install Docker once.** If you have Docker Desktop, skip this step. Otherwise, this puts Linux and Docker into one folder on a drive of your choice (about 10 GB after the first start). Run it in PowerShell:
+
+```powershell
+wsl --install Ubuntu-24.04 --name codejudge --location D:\CodeJudge-docker --no-launch
+wsl -d codejudge -u root -- sh -c "apt-get update && apt-get install -y docker.io docker-buildx docker-compose-v2"
+```
+
+If Windows does not know these options, run `wsl --update` first. If WSL is new on the computer, restart Windows when asked and repeat the first command.
+
+**2. Run the demo** from the project folder in PowerShell:
+
+```powershell
+# Optional: download and build everything in advance, without a public address
+powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 -Prepare
+
+# Start: prints the public address and the admin sign-in
+powershell -ExecutionPolicy Bypass -File scripts\demo.ps1
+
+# Show the admin password again
+Select-String ADMIN_PASSWORD .env.demo
+
+# Stop: takes the address offline and keeps the data
+powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 -Stop
+```
+
+- Every start creates a new address. It works while the laptop is awake and online.
+- Anyone with the address can register and run code in the sandboxes, so stop the demo when you are done.
+- The demo has its own database and random passwords, separate from `make start`.
+- To remove the Linux from step 1 together with all demo data, run `wsl --unregister codejudge`.
+
+## Install on a public server
+
+One script installs Docker, all services, workers, and HTTPS on an Ubuntu 24.04 server (x86 or ARM). Open TCP ports 80 and 443 in the provider's firewall, connect with SSH, and run:
+
+```bash
+sudo git clone https://github.com/theabhishekkk/CodeJudge.git /opt/codejudge
+sudo ADMIN_EMAIL=you@example.com bash /opt/codejudge/scripts/setup_server.sh
+```
+
+It prints the address, such as `https://203-0-113-7.sslip.io`. To use your own domain, point it to the server first and add `DOMAIN=judge.example.com` before `bash`.
+
+```bash
+sudo grep ^ADMIN_ /opt/codejudge/.env      # show the admin sign-in
+sudo git -C /opt/codejudge pull && sudo bash /opt/codejudge/scripts/setup_server.sh   # update
+```
+
+Use a server without any other purpose, because the worker controls Docker on it. [Deployment](docs/DEPLOYMENT.md) has a step-by-step guide for a free Oracle Cloud machine and for setups with several hosts.
 
 ## Back up, move, or remove CodeJudge
 
@@ -230,8 +306,9 @@ backend/codejudge/worker/   Celery tasks, sandbox control, and the in-container 
 backend/scripts/            Problem catalog, reference solutions, and seeding
 backend/tests/              Unit tests and Docker integration tests
 frontend/src/               React and TypeScript app
+paper/                      Conference paper with its data and analysis
 sandbox/                    One Dockerfile per language
-scripts/                    Image build, smoke test, benchmark, metrics, load test
+scripts/                    Demo, server setup, sample generation, benchmark, metrics, experiments
 docs/                       Architecture, design decisions, and deployment
 ```
 
@@ -459,16 +536,19 @@ curl -sS -X POST "http://localhost:8000/api/batches/$BATCH_ID/rerun-failed" \
 
 ## Evaluate a code LLM
 
-With the stack running, import the benchmarks once, generate samples, and grade them:
+You need the running stack (`make start`), Python 3, and a model server. For a local model, install [Ollama](https://ollama.com/download) and download one. The scripts need no Python packages.
+
+Import the benchmarks once, generate samples, and grade them:
 
 ```bash
+ollama pull qwen2.5-coder:1.5b
 make benchmarks
 export CODEJUDGE_EMAIL=admin@example.com CODEJUDGE_PASSWORD='your-password'
 
-python scripts/generate_samples.py --dataset humaneval --model qwen2.5-coder:1.5b \
+python3 scripts/generate_samples.py --dataset humaneval --model qwen2.5-coder:1.5b \
   --samples 5 --temperature 0.8 --out samples.jsonl
-python scripts/benchmark.py --dataset humaneval --input samples.jsonl --model-name qwen2.5-coder-1.5b
-python scripts/metrics.py
+python3 scripts/benchmark.py --dataset humaneval --input samples.jsonl --model-name qwen2.5-coder-1.5b
+python3 scripts/metrics.py
 ```
 
 - **Generate:** `--base-url` accepts any OpenAI-compatible server and defaults to a local Ollama at `http://localhost:11434/v1`. Set `LLM_API_KEY` for a hosted one. Every line records the raw response, seed, and sampling settings, and an interrupted run resumes.
@@ -484,9 +564,31 @@ The files are downloaded from the authors' repositories and must match a pinned 
 
 A function passes only if a random token appears after all assertions, so exiting early or printing does not count. The assertions do run in the same process as the solution, as in the original harnesses. That is safe for the host, but code written to cheat could read them.
 
-### Reproduce the paper's experiments
+## Reproduce the paper
 
-`scripts/experiments.py` measures correctness, scaling, verdict stability under load, and recovery from a killed worker. The **Experiments** workflow in GitHub Actions runs all of it. The data, the tables built from it, and the paper are in [`paper/`](paper/).
+The paper ([PDF](paper/main.pdf), [Word](paper/main.docx)) is in [`paper/`](paper/) with its raw data. The simplest way to repeat all experiments is the **Experiments** workflow under **Actions** on GitHub.
+
+To run them yourself, use an idle Linux computer. The experiments replace the running workers, so do not use a stack that others need. Raise the limits for interactive use in `.env`, then start:
+
+```bash
+sed -i 's/^BATCH_RATE_PER_HOUR=.*/BATCH_RATE_PER_HOUR=100000/; s/^MAX_ACTIVE_SUBMISSIONS_PER_USER=.*/MAX_ACTIVE_SUBMISSIONS_PER_USER=100000/' .env
+make start benchmarks
+export CODEJUDGE_EMAIL=admin@example.com CODEJUDGE_PASSWORD='your-password'
+
+python3 scripts/experiments.py correctness --out correctness-1.json    # known-good and known-bad programs
+python3 scripts/experiments.py scaling --out scaling-1.json            # throughput with 1 to 8 workers
+python3 scripts/experiments.py load --worker-counts 1 2 4 8 16 --out load-1.json   # false timeouts under load
+python3 scripts/experiments.py coordination --out coordination-1.json  # capacity of queue and database
+python3 scripts/experiments.py fault --out fault-1.json                # recovery from a killed worker
+python3 scripts/experiments.py models --samples samples.jsonl --out models.json    # pass@k of generated samples
+```
+
+Build the tables and the paper from the data in `paper/data` ([details](paper/README.md)):
+
+```bash
+python3 paper/build_results.py
+cd paper && tectonic main.tex
+```
 
 ## Seed data and research scripts
 
@@ -508,9 +610,9 @@ export CODEJUDGE_API_URL=http://localhost:8000/api
 export CODEJUDGE_EMAIL=researcher@example.com
 export CODEJUDGE_PASSWORD='your-password'
 
-python scripts/benchmark.py --input samples.jsonl --model-name model-x --repeats 2 --out results.csv
-python scripts/metrics.py --input results.csv --out metrics.csv
-python scripts/load_test.py --count 120 --problem-id 1
+python3 scripts/benchmark.py --input samples.jsonl --model-name model-x --repeats 2 --out results.csv
+python3 scripts/metrics.py --input results.csv --out metrics.csv
+python3 scripts/load_test.py --count 120 --problem-id 1
 ```
 
 `benchmark.py` accepts `--api`, `--email`, `--password`, `--input`, `--batch-name`, `--model-name`, `--repeats` (1–10), `--out`, and `--poll-interval`. Credentials may instead be supplied with `CODEJUDGE_EMAIL` and `CODEJUDGE_PASSWORD`; `CODEJUDGE_API_URL` defaults to `http://localhost:8000/api`. The script chunks requests to both item-count and request-body limits, waits until all submitted batches are terminal, and combines their authenticated CSV exports.
@@ -606,6 +708,8 @@ npm run build
 
 ## Deployment and upgrades
 
+For one server, use [the setup script](#install-on-a-public-server). The rest of this section is for deployments with separate hosts.
+
 For production, keep the API/frontend separate from trusted worker hosts. Workers need PostgreSQL, RabbitMQ, Redis, and Docker access; do not pass API JWT or admin credentials to worker containers. Run exactly one Celery Beat service per deployment so the recovery sweeper does not run redundantly.
 
 The default Compose stack binds PostgreSQL, RabbitMQ, RabbitMQ management, and Redis to loopback only; containers continue to communicate over the internal Compose network. Do not expose these infrastructure ports publicly.
@@ -668,7 +772,7 @@ The queue deletion is only needed when upgrading an existing queue that was decl
 
 The easiest way to check service state is `docker compose ps`; API and frontend health checks should be healthy. Confirm the API responds at `/api/health`, the worker consumes the `codejudge` queue, and Beat is running once. For full deployment guidance and capacity trade-offs, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-GitHub Actions runs backend lint/tests, frontend tests/build/audit, and a full-stack job that builds every sandbox image, runs the sandbox tests, and smoke-tests the Compose stack. Optional SSH deployment from `main` requires the repository variable `DEPLOY_ENABLED=true` and the `DEPLOY_HOST`, `DEPLOY_USER`, and `DEPLOY_SSH_KEY` secrets; see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) before enabling it.
+GitHub Actions runs backend lint/tests, frontend tests/build/audit, and a full-stack job that builds every sandbox image, runs the sandbox tests, and smoke-tests the Compose stack, and a job that runs the server setup script on ARM. Optional SSH deployment from `main` requires the repository variable `DEPLOY_ENABLED=true` and the `DEPLOY_HOST`, `DEPLOY_USER`, and `DEPLOY_SSH_KEY` secrets; see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) before enabling it.
 
 ## Windows & WSL2 troubleshooting
 

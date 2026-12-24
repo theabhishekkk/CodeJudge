@@ -8,6 +8,14 @@ python paper/build_results.py       # data/ -> generated/ (standard library only
 cd paper && tectonic main.tex       # or: latexmk -pdf main.tex, or upload the folder to Overleaf
 ```
 
+To update the Word version as well, run these commands from the project folder:
+
+```bash
+pip install python-docx pymupdf
+(cd paper && tectonic --keep-intermediates main.tex)
+python paper/build_docx.py
+```
+
 | Path | Content |
 | --- | --- |
 | `data/*.json.gz` | One file per experiment and repetition: machine, commit, and one row per submission |
