@@ -36,3 +36,13 @@ def test_sandbox_workdir_defaults_to_user_cache(monkeypatch: pytest.MonkeyPatch)
     settings = Settings(_env_file=None)
 
     assert settings.SANDBOX_WORKDIR == str(Path.home() / ".cache" / "codejudge")
+
+
+@pytest.mark.parametrize(
+    ("env", "secret", "is_safe"),
+    [("dev", "change-me", True), ("prod", "change-me-" + "x" * 40, False), ("prod", "short", False), ("prod", "k" * 32, True)],
+)
+def test_production_requires_a_real_jwt_secret(env: str, secret: str, is_safe: bool) -> None:
+    settings = Settings(_env_file=None, APP_ENV=env, JWT_SECRET=secret)
+
+    assert (settings.insecure_production_settings() == []) is is_safe

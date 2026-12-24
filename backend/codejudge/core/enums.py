@@ -32,3 +32,4 @@ class Verdict(str, Enum):
     TLE = "TLE"
     MLE = "MLE"
     RE = "RE"
+    CE = "CE"

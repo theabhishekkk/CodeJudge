@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
 from pytest import MonkeyPatch
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -13,6 +14,7 @@ from codejudge.core.db import Base
 from codejudge.core.enums import SubmissionStatus
 from codejudge.core.models import Batch, Problem, RunResult, Submission, TestCase as Case, User
 from codejudge.worker import tasks
+from codejudge.worker.sandbox import CompileResult
 
 
 def test_submission_task_grades_and_upserts_run_results(
@@ -246,3 +248,66 @@ def test_sweeper_republishes_stale_work_marks_lost_workers_and_finalizes_batches
         assert finished_batch.finished_at is not None
 
     engine.dispose()
+
+
+def test_compile_failure_is_reported_and_last_submission_closes_the_batch(
+    monkeypatch: MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine, expire_on_commit=False)
+
+    class Fake:
+        def set(self, *_: object, **__: object) -> bool:
+            return True
+
+        def eval(self, *_: object) -> int:
+            return 1
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(tasks, "SessionLocal", sessions)
+    monkeypatch.setattr(tasks.settings, "SANDBOX_WORKDIR", str(tmp_path))
+    monkeypatch.setattr(tasks.redis.Redis, "from_url", lambda *_args, **_kwargs: Fake())
+    monkeypatch.setattr(tasks.docker, "from_env", Fake)
+    monkeypatch.setattr(
+        tasks, "compile_submission", lambda **_: CompileResult(ok=False, stderr="syntax error")
+    )
+    monkeypatch.setattr(tasks, "run_sandbox_command", lambda **_: pytest.fail("must not run"))
+    with sessions() as db:
+        user = User(email="ce@example.com", password_hash="hash")
+        problem = Problem(title="A+B", statement="Add")
+        db.add_all([user, problem])
+        db.flush()
+        db.add(Case(problem_id=problem.id, ordinal=1, input="1 2", expected_output="3"))
+        batch = Batch(user_id=user.id, total=2, status="RUNNING")
+        db.add(batch)
+        db.flush()
+        submissions = [
+            Submission(
+                user_id=user.id, problem_id=problem.id, batch_id=batch.id, language_id="cpp17", source_code="x"
+            )
+            for _ in range(2)
+        ]
+        db.add_all(submissions)
+        db.commit()
+        batch_id, ids = batch.id, [item.id for item in submissions]
+
+    assert tasks.evaluate_submission.run(ids[0]) == "CE"
+    with sessions() as db:
+        assert db.get(Batch, batch_id).status == "RUNNING"
+        assert db.get(Submission, ids[0]).detail == "compile error: syntax error"
+    assert tasks.evaluate_submission.run(ids[1]) == "CE"
+    with sessions() as db:
+        assert db.get(Batch, batch_id).status == "COMPLETED"
+        assert db.get(Batch, batch_id).finished_at is not None
+    engine.dispose()
+
+
+def test_runtime_stderr_is_only_shown_for_public_tests() -> None:
+    assert tasks._failure_detail("RE", "Traceback", is_hidden=False) == "runtime error: Traceback"
+    assert tasks._failure_detail("RE", "leaked hidden input", is_hidden=True) == "runtime error"
