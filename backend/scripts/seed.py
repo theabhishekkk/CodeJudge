@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 import os
+import sys
+from pathlib import Path
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from codejudge.api.security import hash_password
 from codejudge.core.config import get_settings
 from codejudge.core.models import Problem, TestCase, User
+from scripts.reference_solutions import extra_tests
 
 settings = get_settings()
 engine = create_engine(settings.DATABASE_URL, pool_pre_ping=True)
@@ -354,6 +359,9 @@ PROBLEMS: tuple[dict[str, object], ...] = (
 
 
 def seed() -> None:
+    admin_password = os.getenv("ADMIN_PASSWORD", "change-me-before-deploy")
+    if settings.APP_ENV == "prod" and admin_password.startswith("change-me"):
+        raise SystemExit("Set a private ADMIN_PASSWORD before seeding a production database.")
     admin_email = os.getenv("ADMIN_EMAIL", "admin@example.com").lower()
     with Session(engine) as db:
         user = db.query(User).filter(User.email == admin_email).first()
@@ -361,7 +369,7 @@ def seed() -> None:
             db.add(
                 User(
                     email=admin_email,
-                    password_hash=hash_password(os.getenv("ADMIN_PASSWORD", "admin123")),
+                    password_hash=hash_password(admin_password),
                     role="admin",
                 )
             )
@@ -379,7 +387,9 @@ def seed() -> None:
                 db.flush()
             tests = problem_data["tests"]
             assert isinstance(tests, tuple)
-            for ordinal, (input_text, expected_output, is_hidden) in enumerate(tests, start=1):
+            for ordinal, (input_text, expected_output, is_hidden) in enumerate(
+                (*tests, *extra_tests(title)), start=1
+            ):
                 test_case = (
                     db.query(TestCase)
                     .filter(TestCase.problem_id == problem.id, TestCase.ordinal == ordinal)
