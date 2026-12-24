@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     SANDBOX_CPUS: float = Field(default=1.0, gt=0, le=16)
     COMPILE_MEMORY_MB: int = Field(default=512, ge=128)
     STOP_ON_FIRST_FAIL: bool = True
+    # Repeat a timed-out test with no other sandbox running before reporting TLE.
+    CONFIRM_TIMEOUTS: bool = True
     POSTGRES_DB: str = "codejudge"
     POSTGRES_USER: str = "postgres"
     POSTGRES_PASSWORD: str = "postgres"

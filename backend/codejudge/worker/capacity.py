@@ -23,6 +23,12 @@ local expiry = now + tonumber(ARGV[4])
 local expired = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', now)
 for _, old_token in ipairs(expired) do redis.call('HDEL', KEYS[2], old_token) end
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
+local owner = redis.call('GET', KEYS[3])
+if owner and owner ~= token then return 0 end
+if ARGV[5] == '1' then
+  redis.call('SET', KEYS[3], token, 'PX', ARGV[4])
+  limit = 1
+end
 if redis.call('ZSCORE', KEYS[1], token) then
   redis.call('ZADD', KEYS[1], expiry, token)
   return redis.call('ZCARD', KEYS[1])
@@ -42,12 +48,14 @@ return 0
 RENEW_SCRIPT = """
 if redis.call('ZSCORE', KEYS[1], ARGV[1]) then
   redis.call('ZADD', KEYS[1], ARGV[2], ARGV[1])
+  if redis.call('GET', KEYS[2]) == ARGV[1] then redis.call('PEXPIRE', KEYS[2], ARGV[3]) end
   return 1
 end
 return 0
 """
 RELEASE_SCRIPT = """
 redis.call('HDEL', KEYS[2], ARGV[1])
+if redis.call('GET', KEYS[3]) == ARGV[1] then redis.call('DEL', KEYS[3]) end
 return redis.call('ZREM', KEYS[1], ARGV[1])
 """
 
@@ -82,6 +90,7 @@ class ContainerSemaphore:
         self.limit = limit
         self.key = f"codejudge:container-slots:{host_id}"
         self.running_key = f"{self.key}:running"
+        self.exclusive_key = f"{self.key}:exclusive"
         self._local = threading.BoundedSemaphore(limit)
 
     @contextmanager
@@ -89,7 +98,14 @@ class ContainerSemaphore:
         self,
         client: redis.Redis,
         lease_seconds: int = LEASE_SECONDS,
+        *,
+        exclusive: bool = False,
     ) -> Iterator[ContainerSlot]:
+        """Hold one sandbox slot on this host.
+
+        An exclusive slot keeps new sandboxes from starting, waits for the running ones to
+        finish, and then has the host to itself.
+        """
         self._local.acquire()
         token = str(uuid4())
         expiry_ms = lease_seconds * 1000
@@ -100,13 +116,15 @@ class ContainerSemaphore:
                 count = int(
                     client.eval(
                         ACQUIRE_SCRIPT,
-                        2,
+                        3,
                         self.key,
                         self.running_key,
+                        self.exclusive_key,
                         now_ms,
                         token,
                         self.limit,
                         expiry_ms,
+                        int(exclusive),
                     )
                 )
                 if count:
@@ -124,10 +142,12 @@ class ContainerSemaphore:
                 try:
                     renewed = client.eval(
                         RENEW_SCRIPT,
-                        1,
+                        2,
                         self.key,
+                        self.exclusive_key,
                         token,
                         int(time.time() * 1000) + expiry_ms,
+                        expiry_ms,
                     )
                     if not renewed:
                         heartbeat_errors.append(RuntimeError("Container capacity lease was lost"))
@@ -149,7 +169,9 @@ class ContainerSemaphore:
             stopped.set()
             heartbeat.join()
             try:
-                client.eval(RELEASE_SCRIPT, 2, self.key, self.running_key, token)
+                client.eval(
+                    RELEASE_SCRIPT, 3, self.key, self.running_key, self.exclusive_key, token
+                )
             except redis.RedisError:
                 logger.exception("Could not release container capacity lease")
             self._local.release()

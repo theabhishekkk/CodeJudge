@@ -415,3 +415,67 @@ def test_function_problems_run_the_harness_with_a_fresh_token(
     assert cases[0]["test"] == "assert f() == 1"
     assert cases[0]["token"] != cases[1]["token"]
     engine.dispose()
+
+
+def test_timeouts_count_only_when_confirmed_on_an_idle_host(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine, expire_on_commit=False)
+
+    class Fake:
+        def set(self, *_: object, **__: object) -> bool:
+            return True
+
+        def eval(self, *_: object) -> int:
+            return 1
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(tasks, "SessionLocal", sessions)
+    monkeypatch.setattr(tasks.settings, "SANDBOX_WORKDIR", str(tmp_path))
+    monkeypatch.setattr(tasks.settings, "MAX_PARALLEL_CONTAINERS", 4)
+    monkeypatch.setattr(tasks.redis.Redis, "from_url", lambda *_args, **_kwargs: Fake())
+    monkeypatch.setattr(tasks.docker, "from_env", Fake)
+    exclusive_runs: list[bool] = []
+
+    def run_sandbox(**kwargs: object) -> dict[str, object]:
+        exclusive = bool(kwargs.get("exclusive"))
+        exclusive_runs.append(exclusive)
+        # "slow" times out only while it shares the host; "stuck" always does.
+        source = (Path(str(kwargs["code_path"])) / "main.py").read_text(encoding="utf-8")
+        timed_out = source == "stuck" or not exclusive
+        return {
+            "exit_code": 0, "oom_killed": False, "outer_watchdog": False, "timed_out": timed_out,
+            "missing_meta": False, "stderr": "", "wall_ms": 1, "cpu_ms": 600 if exclusive else 1001,
+            "memory_kb": 1, "concurrent_containers": 1, "actual_output": "3",
+        }
+
+    monkeypatch.setattr(tasks, "run_sandbox_command", run_sandbox)
+    with sessions() as db:
+        user = User(email="confirm@example.com", password_hash="hash")
+        problem = Problem(title="A+B", statement="Add", time_limit_ms=1000)
+        db.add_all([user, problem])
+        db.flush()
+        db.add(Case(problem_id=problem.id, ordinal=1, input="1 2", expected_output="3"))
+        submissions = [
+            Submission(user_id=user.id, problem_id=problem.id, language_id="python3", source_code=source)
+            for source in ("slow", "stuck", "slow")
+        ]
+        db.add_all(submissions)
+        db.commit()
+        ids = [item.id for item in submissions]
+
+    assert [tasks.evaluate_submission.run(item) for item in ids[:2]] == ["AC", "TLE"]
+    assert exclusive_runs == [False, True, False, True]
+    with sessions() as db:
+        assert db.query(RunResult).filter_by(submission_id=ids[0]).one().cpu_ms == 600
+
+    monkeypatch.setattr(tasks.settings, "CONFIRM_TIMEOUTS", False)
+    assert tasks.evaluate_submission.run(ids[2]) == "TLE"
+    assert len(exclusive_runs) == 5
+    engine.dispose()

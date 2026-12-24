@@ -558,6 +558,7 @@ Copy `.env.example` to `.env` for local Compose runs. Keep `.env` private and ne
 | `COMPILE_MEMORY_MB` | `512` | Memory limit for the compile container |
 | `SANDBOX_RUNTIME` | Empty | Optional Docker runtime name (must be installed on every worker host) |
 | `STOP_ON_FIRST_FAIL` | `true` | Stop a submission after its first failed test |
+| `CONFIRM_TIMEOUTS` | `true` | Repeat a timed-out test with the host to itself before reporting `TLE` |
 | `FRONTEND_ORIGIN`, `CORS_ALLOW_ORIGINS` | `http://localhost:5173` | Browser origin and allowed CORS origins |
 | `VITE_API_URL` | `http://localhost:8000/api` | Frontend API base URL |
 | `VITE_BATCH_MAX_ITEMS` | `500` | Frontend display limit; keep aligned with `BATCH_MAX_ITEMS` |
@@ -595,7 +596,7 @@ npm run build
 
 - Never execute submitted code on the API host or in the API process. Only sandbox containers execute solutions.
 - Sandboxes have networking disabled and are configured with memory, CPU, PID, filesystem, and process limits. Expected outputs are compared outside the sandbox. Report files are created by the worker in a directory the submission cannot modify, and the worker never follows links when reading them.
-- The time limit applies to CPU time, so a busy host does not fail a correct solution. JavaScript and Java get one extra second, because Node.js and the JVM use that time to start before your code runs. Elapsed time is capped separately at three times the CPU allowance plus one second, which stops programs that sleep or block.
+- The time limit applies to CPU time. Programs that share a physical core also use more CPU time, so a test that times out is run again with no other sandbox on the host, and only that result counts. Set `CONFIRM_TIMEOUTS=false` to skip this. JavaScript and Java get one extra second, because Node.js and the JVM use that time to start before your code runs. Elapsed time is capped separately at three times the CPU allowance plus one second, which stops programs that sleep or block.
 - Hidden tests remain in the database/worker and are not returned by API endpoints.
 - Docker shares the host kernel. For stronger isolation, consider a supported runtime such as gVisor or a microVM design such as Firecracker.
 - Wall-clock measurements vary with machine load; use repeats and report medians. Reported memory has a floor of about 10 MB, inherited from the sandbox runner.

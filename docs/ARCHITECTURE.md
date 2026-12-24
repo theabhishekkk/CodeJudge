@@ -24,7 +24,8 @@ flowchart LR
 3. A worker atomically marks a pending submission as running, acquires a Redis worker lease, creates its work directory, and loads the problem test cases.
 4. Compiled languages are built once in a separate container with its own CPU, memory, and time limits. A compiler failure ends the submission with `CE`.
 5. Each test runs in a fresh container with networking disabled and resource limits applied. Expected output stays outside the container, and the build is mounted read-only.
-6. Results and resource measurements are persisted in PostgreSQL; the worker finalizes the submission and releases its leases.
+6. A test that exceeds its time limit runs once more with an exclusive capacity lease, which waits for the other sandboxes on the host to finish. That second result is the one recorded.
+7. Results and resource measurements are persisted in PostgreSQL; the worker finalizes the submission and releases its leases.
 
 ## Batch data and API
 

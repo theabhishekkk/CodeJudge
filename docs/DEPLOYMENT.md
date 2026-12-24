@@ -91,6 +91,7 @@ All settings are environment-backed. The API loads the private `.env`; Compose p
 | `WORKER_HOST_ID` | Hostname | Redis capacity-lease scope; use the same value for all worker instances on one physical host and a distinct value on each host |
 | `SANDBOX_CPUS` | `1` | CPU limit per sandbox container |
 | `COMPILE_MEMORY_MB` | `512` | Memory limit of the compile container; size worker hosts for concurrency × this value |
+| `CONFIRM_TIMEOUTS` | `true` | Repeat a timed-out test on an otherwise idle host before reporting `TLE` |
 | `WORKER_POOL` | `threads` in Compose/Make | Celery pool; threads are recommended on Windows |
 | `DB_POOL_SIZE` | `10` | SQLAlchemy pool size per process |
 | `DB_MAX_OVERFLOW` | `20` | Additional SQLAlchemy connections per process |

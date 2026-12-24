@@ -126,12 +126,14 @@ def _run_container(
     tmpfs_size_mb: int,
     watchdog_seconds: float,
     labels: dict[str, str],
+    exclusive: bool = False,
 ) -> _ContainerOutcome:
     container = None
     try:
         with container_semaphore.acquire(
             redis_client,
             lease_seconds=max(120, math.ceil(watchdog_seconds) + 20),
+            exclusive=exclusive,
         ) as slot:
             container = client.containers.run(
                 image=image,
@@ -271,8 +273,12 @@ def run_sandbox_command(
     submission_id: str,
     docker_client: docker.DockerClient | None = None,
     redis_client: redis.Redis | None = None,
+    exclusive: bool = False,
 ) -> dict[str, Any]:
-    """Run one test. Compiled languages must have gone through ``compile_submission`` first."""
+    """Run one test. Compiled languages must have gone through ``compile_submission`` first.
+
+    ``exclusive`` runs it while no other sandbox is active on this host.
+    """
     image = _image_for(language)
     limit_ms = cpu_limit_ms(language, time_limit_ms)
     test_dir = Path(workdir) / "tests" / str(test_case_id)
@@ -315,6 +321,7 @@ def run_sandbox_command(
                 "codejudge.phase": "run",
                 "codejudge.test_case": str(test_case_id),
             },
+            exclusive=exclusive,
         )
     metadata = outcome.metadata
     return {

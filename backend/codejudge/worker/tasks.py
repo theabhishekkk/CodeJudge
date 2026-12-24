@@ -169,6 +169,20 @@ def _failure_detail(verdict: str, stderr: str, is_hidden: bool) -> str | None:
     return None
 
 
+def _run_test(run: dict[str, Any], expected_output: str) -> tuple[dict[str, Any], str]:
+    result = run_sandbox_command(**run)
+    verdict = classify_verdict(
+        oom_killed=result["oom_killed"],
+        timed_out=result["timed_out"],
+        outer_watchdog=result["outer_watchdog"],
+        exit_code=result["exit_code"],
+        missing_meta=result["missing_meta"],
+        actual_output=result["actual_output"],
+        expected_output=expected_output,
+    )
+    return result, verdict
+
+
 @shared_task(bind=True, name="codejudge.worker.tasks.evaluate_submission")
 def evaluate_submission(self: Any, submission_id: str) -> str:
     db: Session = SessionLocal()
@@ -235,6 +249,10 @@ def evaluate_submission(self: Any, submission_id: str) -> str:
             )
             if not tests:
                 raise RuntimeError("Problem has no test cases")
+            # Return the connection to the pool: sandboxes run for seconds, and holding one each
+            # would cap the whole fleet at PostgreSQL's connection limit.
+            db.expunge_all()
+            db.rollback()
 
             docker_client = docker.from_env()
             workdir = Path(settings.SANDBOX_WORKDIR) / submission_id
@@ -286,27 +304,27 @@ def evaluate_submission(self: Any, submission_id: str) -> str:
                     # A new token each time, so no output can be right by coincidence.
                     expected_output = secrets.token_hex(16)
                     input_text = json.dumps({"test": test.input, "token": expected_output})
-                result = run_sandbox_command(
-                    language=submission.language_id,
-                    code_path=str(code_dir),
-                    input_text=input_text,
-                    time_limit_ms=problem.time_limit_ms,
-                    memory_limit_mb=problem.memory_limit_mb,
-                    workdir=str(workdir),
-                    test_case_id=test.id,
-                    submission_id=submission_id,
-                    docker_client=docker_client,
-                    redis_client=redis_client,
-                )
-                verdict = classify_verdict(
-                    oom_killed=result["oom_killed"],
-                    timed_out=result["timed_out"],
-                    outer_watchdog=result["outer_watchdog"],
-                    exit_code=result["exit_code"],
-                    missing_meta=result["missing_meta"],
-                    actual_output=result["actual_output"],
-                    expected_output=expected_output,
-                )
+                run: dict[str, Any] = {
+                    "language": submission.language_id,
+                    "code_path": str(code_dir),
+                    "input_text": input_text,
+                    "time_limit_ms": problem.time_limit_ms,
+                    "memory_limit_mb": problem.memory_limit_mb,
+                    "workdir": str(workdir),
+                    "test_case_id": test.id,
+                    "submission_id": submission_id,
+                    "docker_client": docker_client,
+                    "redis_client": redis_client,
+                }
+                result, verdict = _run_test(run, expected_output)
+                if (
+                    verdict == Verdict.TLE.value
+                    and settings.CONFIRM_TIMEOUTS
+                    and settings.MAX_PARALLEL_CONTAINERS > 1
+                ):
+                    # Programs that share a physical core slow each other down, and that shows up
+                    # as CPU time. Only a timeout on an otherwise idle host is the program's own.
+                    result, verdict = _run_test({**run, "exclusive": True}, expected_output)
                 wall_ms = int(result["wall_ms"])
                 cpu_ms = int(result["cpu_ms"])
                 memory_kb = int(result["memory_kb"])
