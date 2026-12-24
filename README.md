@@ -6,6 +6,7 @@ CodeJudge is a self-hostable online judge and evaluation harness for AI-generate
 
 [![CI](https://github.com/theabhishekkk/CodeJudge/actions/workflows/ci.yml/badge.svg)](https://github.com/theabhishekkk/CodeJudge/actions/workflows/ci.yml)
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![Python 3.11](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/UI-React-61DAFB?logo=react&logoColor=black)
@@ -37,6 +38,7 @@ CodeJudge answers two questions:
 
 - [Features](#features)
 - [Quickstart](#quickstart)
+- [Back up, move, or remove CodeJudge](#back-up-move-or-remove-codejudge)
 - [How grading works](#how-grading-works)
 - [Architecture](#architecture)
 - [Using the application](#using-the-application)
@@ -48,6 +50,7 @@ CodeJudge answers two questions:
 - [Security and limitations](#security-and-limitations)
 - [Deployment and upgrades](#deployment-and-upgrades)
 - [Windows & WSL2 troubleshooting](#windows--wsl2-troubleshooting)
+- [License](#license)
 
 ## Features
 
@@ -65,7 +68,14 @@ CodeJudge answers two questions:
 
 ## Quickstart
 
-You need [Docker](https://docs.docker.com/get-docker/) with the Compose plugin, `make`, and Bash (Linux, macOS, or WSL). The first run downloads and builds the images, so it takes several minutes.
+**On Windows**, prepare WSL once and then run every command in the Ubuntu terminal:
+
+1. In PowerShell, run `wsl --install -d Ubuntu`, then restart if asked.
+2. Install [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/). Under **Settings → Resources → WSL integration**, enable Ubuntu.
+3. In Ubuntu, run `sudo apt update && sudo apt install -y git make python3 python3-venv`.
+4. Clone into your Ubuntu home folder, not under `/mnt/c`, where file access is slow.
+
+**On every system**, you need [Docker](https://docs.docker.com/get-docker/) with the Compose plugin, `make`, and Bash (Linux, macOS, or WSL). The first run downloads and builds the images, so it takes several minutes.
 
 ```bash
 git clone https://github.com/theabhishekkk/CodeJudge.git
@@ -134,6 +144,38 @@ npm run dev
 ```
 
 Vite listens on <http://localhost:5173> and uses `VITE_API_URL`, defaulting to `http://localhost:8000/api`. The API must allow the frontend origin in `CORS_ALLOW_ORIGINS`.
+
+## Back up, move, or remove CodeJudge
+
+GitHub holds the code, the problems, and these instructions. It does **not** hold your accounts, submissions, and batches (they are in the `postgres_data` Docker volume) or your `.env` file. A fresh clone starts with an empty history.
+
+**Back up** the database while CodeJudge is running, then copy the file and your `.env` somewhere safe. Keep both private: the backup contains email addresses and password hashes.
+
+```bash
+docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > codejudge.dump
+```
+
+**Restore** on a new computer. Clone the repository, put your `.env` in it, copy `codejudge.dump` next to it, and run:
+
+```bash
+make start
+docker compose --profile worker stop api worker beat
+docker compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner' < codejudge.dump
+make start
+```
+
+The second `make start` upgrades a backup made by an older version.
+
+**Update** to the latest version with `git pull && make start`.
+
+**Remove everything**, including all accounts and submissions. This cannot be undone:
+
+```bash
+docker compose --profile worker --profile ai down --volumes --rmi local
+docker image rm codejudge-py:2 codejudge-cpp:2 codejudge-js:2 codejudge-java:2 codejudge-go:2 codejudge-rust:2
+```
+
+Then delete the `CodeJudge` folder.
 
 ## How grading works
 
@@ -619,3 +661,7 @@ make worker WORKER_POOL=threads WORKER_CONCURRENCY=1
 ```
 
 `make up` already starts Compose services in detached mode and waits for health checks; do not append `-d` to the Make command. `make worker` loads the repository-root `.env` before starting Celery, so the host worker uses the same workspace and capacity settings as Compose even though it runs from `backend/`. The worker command runs in the foreground; keep that terminal open and stop it with Ctrl+C. `docker compose down` keeps the `postgres_data` volume; do not add `-v` unless you intend to delete persisted data.
+
+## License
+
+CodeJudge is available under the [MIT License](LICENSE).

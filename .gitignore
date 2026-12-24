@@ -16,3 +16,6 @@ backend/celerybeat-schedule-wal
 
 *.tsbuildinfo
 .venv/
+
+# Database backups contain private data
+*.dump
