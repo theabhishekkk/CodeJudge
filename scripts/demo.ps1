@@ -1,14 +1,20 @@
 # Share CodeJudge from this computer through a free Cloudflare quick tunnel.
 # Start: powershell -ExecutionPolicy Bypass -File scripts\demo.ps1
 # Stop:  powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 -Stop
-param([switch]$Stop)
+# -Prepare builds and starts everything without a public address, to download it all in advance.
+#
+# Uses Docker Desktop if it is installed, or else the Docker engine inside a WSL distribution
+# named "codejudge".
+param([switch]$Prepare, [switch]$Stop)
 
 Set-Location (Join-Path $PSScriptRoot '..')
 $root = (Get-Location).Path
 $settings = Join-Path $root '.env.demo'
+$distribution = 'codejudge'
+$useWsl = $false
 
 function Invoke-Docker {
-    & docker @args
+    docker @args
     if ($LASTEXITCODE -ne 0) { throw "docker $($args -join ' ') failed" }
 }
 
@@ -21,12 +27,21 @@ function New-Secret {
 }
 
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
-    throw 'Docker is missing. Install Docker Desktop, restart Windows, and start Docker Desktop.'
+    $env:WSL_UTF8 = '1'
+    $useWsl = (Get-Command wsl.exe -ErrorAction SilentlyContinue) -and ((& wsl.exe --list --quiet) -contains $distribution)
+    if (-not $useWsl) { throw 'Docker is missing. See "Demo from a Windows laptop" in docs/DEPLOYMENT.md.' }
+    # WSL starts in the Linux path of the current folder, so relative paths work unchanged.
+    function docker { & wsl.exe -d $distribution -u root -- docker @args }
+    if (-not $Stop) {
+        # WSL shuts a distribution down when no Windows process uses it.
+        Start-Process wsl.exe -ArgumentList "-d $distribution -u root -- sleep infinity" -WindowStyle Hidden
+        & wsl.exe -d $distribution -u root -- systemctl start docker
+    }
 }
-$null = & docker info --format '{{.ServerVersion}}'
+$null = docker info --format '{{.ServerVersion}}'
 if ($LASTEXITCODE -ne 0) { throw 'Docker is not running. Start Docker Desktop and wait until it is ready.' }
 
-$compose = @('compose', '--env-file', $settings, '-f', 'docker-compose.yml', '-f', 'docker-compose.demo.yml', '--profile', 'worker')
+$compose = @('compose', '--env-file', '.env.demo', '-f', 'docker-compose.yml', '-f', 'docker-compose.demo.yml', '--profile', 'worker')
 
 # Passwords are created once and stay in .env.demo, which Git ignores.
 if (-not (Test-Path $settings)) {
@@ -47,6 +62,7 @@ if (-not (Test-Path '.env')) { Copy-Item '.env.example' '.env' }
 
 if ($Stop) {
     Invoke-Docker @compose down
+    if ($useWsl) { & wsl.exe --terminate $distribution | Out-Null }
     Write-Output 'The demo is offline. Its data is kept for the next start.'
     return
 }
@@ -63,11 +79,15 @@ Invoke-Docker @compose exec -T api alembic upgrade head
 Invoke-Docker @compose exec -T api python scripts/seed.py
 # A new tunnel each time, so the address found in its log is always the current one.
 Invoke-Docker @compose up -d --build worker beat caddy
+if ($Prepare) {
+    Write-Output 'Everything is ready. Run the script without -Prepare to get a public address.'
+    return
+}
 Invoke-Docker @compose up -d --force-recreate tunnel
 
 $address = $null
 foreach ($attempt in 1..60) {
-    $log = (& docker @compose logs --no-color tunnel | Out-String)
+    $log = (docker @compose logs --no-color tunnel | Out-String)
     if ($log -match 'https://(?!api\.)[a-z0-9-]+\.trycloudflare\.com') { $address = $Matches[0]; break }
     Start-Sleep -Seconds 1
 }

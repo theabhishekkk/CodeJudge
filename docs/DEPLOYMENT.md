@@ -41,14 +41,22 @@ Scale workers as required, but do not scale Beat. On a host-based development se
 
 ## Demo from a Windows laptop
 
-For a live demo, `scripts/demo.ps1` runs the full stack on a laptop and shares it through a free [Cloudflare quick tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/). It needs no account, card, or domain, only [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/):
+For a live demo, `scripts/demo.ps1` runs the full stack on a laptop and shares it through a free [Cloudflare quick tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/). It needs no account, card, or domain, only Docker. Either install [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/), or keep everything in one folder of any drive with a WSL distribution named `codejudge`:
+
+```powershell
+wsl --install Ubuntu-24.04 --name codejudge --location D:\path\to\folder --no-launch
+wsl -d codejudge -u root -- sh -c "apt-get update && apt-get install -y docker.io docker-buildx docker-compose-v2"
+# To remove it with all demo data: wsl --unregister codejudge
+```
+
+Then start or stop the demo:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\demo.ps1         # start, prints the address and admin sign-in
 powershell -ExecutionPolicy Bypass -File scripts\demo.ps1 -Stop   # stop, keeps the data
 ```
 
-The first start downloads several gigabytes, so do it well before the demo. Every start creates a new address, which works while the laptop is awake. Anyone who has the address can register and run code in the sandboxes, so stop the demo afterwards. The demo keeps its own database and passwords (`.env.demo`), separate from development.
+The first start downloads several gigabytes, so run the script with `-Prepare` well before the demo. This builds and starts everything without a public address. Every start creates a new address, which works while the laptop is awake. Anyone who has the address can register and run code in the sandboxes, so stop the demo afterwards. The demo keeps its own database and passwords (`.env.demo`), separate from development.
 
 ## One public server (for example Oracle Cloud Always Free)
 
