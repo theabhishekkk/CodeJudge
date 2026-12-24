@@ -65,8 +65,10 @@ def _write_meta(payload: dict[str, Any]) -> None:
 def _limit_child_resources() -> None:
     resource.setrlimit(resource.RLIMIT_FSIZE, (OUTPUT_LIMIT_BYTES, OUTPUT_LIMIT_BYTES))
     cpu_seconds = max(1, math.ceil(int(os.environ["TIME_LIMIT_MS"]) / 1000))
-    # The soft limit raises SIGXCPU; a program that ignores it is killed one second later.
-    resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds + 1))
+    # Only a backstop for endless loops. The kernel counts this limit in scheduler ticks, so on
+    # a busy host it can fire while the program is still under its limit. The extra second
+    # leaves the verdict to the precise CPU time that run_phase measures afterwards.
+    resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds + 1, cpu_seconds + 2))
 
 
 def _kill_leftover_processes() -> None:
@@ -101,8 +103,8 @@ def compile_phase(language: str, timeout_seconds: float) -> int:
 def run_phase(language: str, time_limit_ms: int, wall_limit_ms: int, memory_limit_mb: int) -> int:
     """Run one test, limiting CPU time to ``time_limit_ms``.
 
-    CPU time does not depend on how busy the host is, so a correct program is not failed by
-    a cold disk or a noisy neighbour. The wall limit only stops programs that sleep or block.
+    CPU time depends far less on how busy the host is than wall time does. The wall limit
+    only stops programs that sleep or block.
     """
     command = run_command(language, memory_limit_mb)
     if command is None:
