@@ -38,6 +38,14 @@ IMAGES = {
     "rust": "codejudge-rust:2",
 }
 COMPILE_TIMEOUT_SECONDS = {"cpp17": 20, "java": 30, "go": 60, "rust": 45}
+# Node and the JVM spend up to a second of CPU time starting on a busy host, before any submitted
+# code runs. Without an allowance, correct solutions fail one-second limits.
+STARTUP_ALLOWANCE_MS = {"javascript": 1000, "java": 1000}
+
+
+def cpu_limit_ms(language: str, time_limit_ms: int) -> int:
+    """The problem's limit plus the start-up allowance of the language's virtual machine."""
+    return time_limit_ms + STARTUP_ALLOWANCE_MS.get(language, 0)
 
 
 def wall_limit_ms(time_limit_ms: int) -> int:
@@ -266,6 +274,7 @@ def run_sandbox_command(
 ) -> dict[str, Any]:
     """Run one test. Compiled languages must have gone through ``compile_submission`` first."""
     image = _image_for(language)
+    limit_ms = cpu_limit_ms(language, time_limit_ms)
     test_dir = Path(workdir) / "tests" / str(test_case_id)
     input_dir = test_dir / "input"
     output_dir = test_dir / "output"
@@ -292,15 +301,15 @@ def run_sandbox_command(
             environment={
                 "RUN_PHASE": "run",
                 "CODE_LANGUAGE": language,
-                "TIME_LIMIT_MS": str(time_limit_ms),
-                "WALL_LIMIT_MS": str(wall_limit_ms(time_limit_ms)),
+                "TIME_LIMIT_MS": str(limit_ms),
+                "WALL_LIMIT_MS": str(wall_limit_ms(limit_ms)),
                 "MEMORY_LIMIT_MB": str(memory_limit_mb),
             },
             volumes=volumes,
             output_dir=output_dir,
             memory_limit_mb=memory_limit_mb,
             tmpfs_size_mb=16,
-            watchdog_seconds=wall_limit_ms(time_limit_ms) / 1000 + 5,
+            watchdog_seconds=wall_limit_ms(limit_ms) / 1000 + 5,
             labels={
                 "codejudge.submission": submission_id,
                 "codejudge.phase": "run",

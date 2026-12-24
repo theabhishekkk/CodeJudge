@@ -35,3 +35,9 @@ def test_malformed_metadata_is_treated_as_missing(tmp_path: Path, contents: str)
     (tmp_path / "meta.json").write_text(contents, encoding="utf-8")
 
     assert sandbox._read_metadata(tmp_path) == {}
+
+
+def test_only_virtual_machine_languages_get_a_startup_allowance() -> None:
+    limits = {language: sandbox.cpu_limit_ms(language, 1000) for language in sandbox.IMAGES}
+
+    assert limits == {"python3": 1000, "cpp17": 1000, "go": 1000, "rust": 1000, "javascript": 2000, "java": 2000}

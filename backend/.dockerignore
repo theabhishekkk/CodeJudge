@@ -4,3 +4,6 @@ __pycache__
 .pytest_cache
 .venv
 test.db
+.ruff_cache
+# Written by a worker running on the host (`make worker`).
+celerybeat-schedule*
