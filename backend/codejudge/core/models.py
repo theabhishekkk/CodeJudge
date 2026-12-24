@@ -25,6 +25,9 @@ class User(Base):
 
 class Problem(Base):
     __tablename__ = "problems"
+    __table_args__ = (
+        UniqueConstraint("dataset", "external_id", name="uq_problem_dataset_external_id"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -33,6 +36,11 @@ class Problem(Base):
     memory_limit_mb: Mapped[int] = mapped_column(Integer, default=256, nullable=False)
     difficulty: Mapped[str] = mapped_column(String(16), default="medium", server_default="medium", nullable=False)
     topic: Mapped[str] = mapped_column(String(64), default="General", server_default="General", nullable=False)
+    # Set only for imported benchmarks such as HumanEval; ``external_id`` is the task's own ID.
+    dataset: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    external_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # When set, tests are assertions on this Python function instead of input/output pairs.
+    entry_point: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
     test_cases: Mapped[list["TestCase"]] = relationship(back_populates="problem")
@@ -94,6 +102,8 @@ class Submission(Base):
     model_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     sample_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     repeat_index: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # How often a worker started grading this; bounds retries after worker loss.
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

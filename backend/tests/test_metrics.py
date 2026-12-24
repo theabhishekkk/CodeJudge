@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-from metrics import calculate_metrics, pass_at_k
+from metrics import bootstrap_interval, calculate_metrics, pass_at_k
 
 
 def test_pass_at_k_unbiased_probability() -> None:
@@ -44,3 +44,27 @@ def test_metrics_average_pass_at_k_per_problem(tmp_path: Path) -> None:
     assert metrics[0]["median_wall_ms_ac"] == 30
     assert metrics[0]["median_queue_wait_ms"] == 1000
     assert output_path.is_file()
+
+
+def test_infrastructure_errors_do_not_lower_pass_at_k(tmp_path: Path) -> None:
+    input_path = tmp_path / "results.csv"
+    input_path.write_text(
+        "model_name,problem_id,status,verdict\nm,1,COMPLETED,AC\nm,1,ERROR,\nm,2,CANCELLED,\n", encoding="utf-8"
+    )
+
+    [metrics] = calculate_metrics(input_path, tmp_path / "metrics.csv")
+
+    assert metrics["pass_at_1"] == 1.0
+    assert metrics["error_count"] == 1
+
+
+def test_bootstrap_interval_is_reproducible_and_plausible() -> None:
+    scores = [1.0] * 50 + [0.0] * 50
+
+    low, high = bootstrap_interval(scores)
+
+    assert (low, high) == bootstrap_interval(scores)
+    # The normal approximation gives 0.5 +/- 0.098.
+    assert low == pytest.approx(0.402, abs=0.02)
+    assert high == pytest.approx(0.598, abs=0.02)
+    assert bootstrap_interval([1.0, 1.0]) == (1.0, 1.0)

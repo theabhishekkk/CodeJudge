@@ -28,6 +28,9 @@ describe('problem and batch downloads', () => {
       memory_limit_mb: 128,
       difficulty: 'easy',
       topic: 'Math',
+      dataset: null,
+      external_id: null,
+      entry_point: null,
       progress: null,
     }]);
 

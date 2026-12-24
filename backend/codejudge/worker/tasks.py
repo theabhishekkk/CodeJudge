@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 import logging
+import secrets
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from contextlib import contextmanager
 from typing import Any, Iterator
@@ -30,6 +32,7 @@ from .workdir import cleanup_workdir, create_submission_workdir
 logger = logging.getLogger(__name__)
 settings = get_settings()
 WORKER_LEASE_SECONDS = 60
+FUNCTION_HARNESS = Path(__file__).with_name("runner") / "function_harness.py"
 LEASE_RENEW_SCRIPT = """
 if redis.call('GET', KEYS[1]) == ARGV[1] then
   return redis.call('EXPIRE', KEYS[1], ARGV[2])
@@ -200,6 +203,7 @@ def evaluate_submission(self: Any, submission_id: str) -> str:
                     status=SubmissionStatus.RUNNING.value,
                     detail=None,
                     started_at=now,
+                    attempts=Submission.attempts + 1,
                 )
             )
             if started.rowcount != 1:
@@ -247,9 +251,18 @@ def evaluate_submission(self: Any, submission_id: str) -> str:
             }.get(submission.language_id)
             if source_filename is None:
                 raise RuntimeError(f"Unsupported language: {submission.language_id}")
-            source_path = code_dir / source_filename
-            source_path.write_text(submission.source_code, encoding="utf-8")
-            source_path.chmod(0o644)
+            sources = {source_filename: submission.source_code}
+            if problem.entry_point:
+                if submission.language_id != "python3":
+                    raise RuntimeError("Function problems support Python only")
+                sources = {
+                    "main.py": FUNCTION_HARNESS.read_text(encoding="utf-8"),
+                    "solution.py": submission.source_code,
+                }
+            for filename, source in sources.items():
+                source_path = code_dir / filename
+                source_path.write_text(source, encoding="utf-8")
+                source_path.chmod(0o644)
 
             max_time_ms = 0
             max_memory_kb = 0
@@ -268,10 +281,15 @@ def evaluate_submission(self: Any, submission_id: str) -> str:
                 final_detail = f"compile error: {compiled.stderr}"
                 tests = []
             for test in tests:
+                input_text, expected_output = test.input, test.expected_output
+                if problem.entry_point:
+                    # A new token each time, so no output can be right by coincidence.
+                    expected_output = secrets.token_hex(16)
+                    input_text = json.dumps({"test": test.input, "token": expected_output})
                 result = run_sandbox_command(
                     language=submission.language_id,
                     code_path=str(code_dir),
-                    input_text=test.input,
+                    input_text=input_text,
                     time_limit_ms=problem.time_limit_ms,
                     memory_limit_mb=problem.memory_limit_mb,
                     workdir=str(workdir),
@@ -287,7 +305,7 @@ def evaluate_submission(self: Any, submission_id: str) -> str:
                     exit_code=result["exit_code"],
                     missing_meta=result["missing_meta"],
                     actual_output=result["actual_output"],
-                    expected_output=test.expected_output,
+                    expected_output=expected_output,
                 )
                 wall_ms = int(result["wall_ms"])
                 cpu_ms = int(result["cpu_ms"])
@@ -356,6 +374,17 @@ def evaluate_submission(self: Any, submission_id: str) -> str:
         db.close()
 
 
+def _is_cancelled(db: Session, batch_id: str | None) -> bool:
+    if batch_id is None:
+        return False
+    return (
+        db.query(Submission.id)
+        .filter(Submission.batch_id == batch_id, Submission.status == SubmissionStatus.CANCELLED.value)
+        .first()
+        is not None
+    )
+
+
 @shared_task(name="codejudge.worker.tasks.sweep_submissions")
 def sweep_submissions() -> dict[str, int | str]:
     redis_client = redis.Redis.from_url(settings.REDIS_URL)
@@ -366,7 +395,7 @@ def sweep_submissions() -> dict[str, int | str]:
     try:
         acquired = bool(redis_client.set(lock_key, lock_token, nx=True, ex=55))
         if not acquired:
-            return {"status": "locked", "republished": 0, "failed": 0, "finalized": 0}
+            return {"status": "locked", "republished": 0, "requeued": 0, "failed": 0, "finalized": 0}
 
         now = datetime.now(timezone.utc)
         stale_pending_at = now.timestamp() - settings.BATCH_STALE_PENDING_SECONDS
@@ -380,9 +409,9 @@ def sweep_submissions() -> dict[str, int | str]:
             .limit(settings.BATCH_MAX_ITEMS)
             .all()
         )
-        stale_running_at = datetime.fromtimestamp(now.timestamp() - 600, timezone.utc)
+        stale_running_at = now - timedelta(seconds=settings.WORKER_LOST_SECONDS)
         stale_running = (
-            db.query(Submission.id)
+            db.query(Submission.id, Submission.batch_id, Submission.attempts)
             .filter(
                 Submission.status == SubmissionStatus.RUNNING.value,
                 Submission.started_at < stale_running_at,
@@ -390,11 +419,24 @@ def sweep_submissions() -> dict[str, int | str]:
             .all()
         )
         failed_count = 0
+        requeued: list[tuple[str, str | None]] = []
         lost_worker_ids: list[str] = []
-        for (submission_id,) in stale_running:
+        for submission_id, batch_id, attempts in stale_running:
             worker_key = f"codejudge:submission-worker:{submission_id}"
             if redis_client.exists(worker_key):
                 continue
+            # Grading is idempotent, so lost work is simply graded again. The attempt limit
+            # stops a submission that keeps taking workers down.
+            retry = attempts < settings.SUBMISSION_MAX_ATTEMPTS and not _is_cancelled(db, batch_id)
+            outcome: dict[str, Any] = (
+                {"status": SubmissionStatus.PENDING.value, "queued_at": now}
+                if retry
+                else {
+                    "status": SubmissionStatus.ERROR.value,
+                    "detail": f"Worker lost while grading; gave up after {attempts} attempt(s)",
+                    "finished_at": now,
+                }
+            )
             updated = db.execute(
                 update(Submission)
                 .where(
@@ -402,15 +444,14 @@ def sweep_submissions() -> dict[str, int | str]:
                     Submission.status == SubmissionStatus.RUNNING.value,
                     Submission.started_at < stale_running_at,
                 )
-                .values(
-                    status=SubmissionStatus.ERROR.value,
-                    detail="Worker lost while grading; marked ERROR by the recovery sweeper",
-                    finished_at=now,
-                )
+                .values(**outcome)
             )
-            failed_count += max(0, updated.rowcount or 0)
             if updated.rowcount:
                 lost_worker_ids.append(submission_id)
+                if retry:
+                    requeued.append((submission_id, batch_id))
+                else:
+                    failed_count += 1
 
         if lost_worker_ids:
             try:
@@ -482,10 +523,11 @@ def sweep_submissions() -> dict[str, int | str]:
         db.commit()
 
         republished = 0
-        if stale_pending:
+        to_publish = [*requeued, *stale_pending]
+        if to_publish:
             try:
                 with celery_app.producer_or_acquire() as producer:
-                    for submission_id, batch_id in stale_pending:
+                    for submission_id, batch_id in to_publish:
                         try:
                             celery_app.send_task(
                                 "codejudge.worker.tasks.evaluate_submission",
@@ -503,6 +545,7 @@ def sweep_submissions() -> dict[str, int | str]:
         return {
             "status": "completed",
             "republished": republished,
+            "requeued": len(requeued),
             "failed": failed_count,
             "finalized": finalized_count,
         }

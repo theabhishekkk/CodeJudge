@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
@@ -15,7 +15,12 @@ router = APIRouter(prefix="/problems", tags=["problems"])
 
 
 @router.get("", response_model=list[ProblemOut])
-def list_problems(db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> list[ProblemOut]:
+def list_problems(
+    dataset: str | None = Query(default=None, max_length=32),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> list[ProblemOut]:
+    """List the practice catalog, or the tasks of one imported benchmark such as ``humaneval``."""
     # Batches hold model output, so only submissions made one at a time count as the user's progress.
     accepted = func.max(case((Submission.verdict == Verdict.AC.value, 1), else_=0))
     progress = {
@@ -26,7 +31,7 @@ def list_problems(db: Session = Depends(get_db), user: User = Depends(get_curren
     }
     return [
         ProblemOut.model_validate(problem).model_copy(update={"progress": progress.get(problem.id)})
-        for problem in db.query(Problem).order_by(Problem.id)
+        for problem in db.query(Problem).filter(Problem.dataset == dataset).order_by(Problem.id)
     ]
 
 
@@ -49,6 +54,9 @@ def get_problem(problem_id: int, db: Session = Depends(get_db), user: User = Dep
         "memory_limit_mb": problem.memory_limit_mb,
         "difficulty": problem.difficulty,
         "topic": problem.topic,
+        "dataset": problem.dataset,
+        "external_id": problem.external_id,
+        "entry_point": problem.entry_point,
         "sample_tests": [
             {
                 "ordinal": sample.ordinal,

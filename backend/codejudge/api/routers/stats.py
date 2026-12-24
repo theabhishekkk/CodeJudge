@@ -6,12 +6,12 @@ from statistics import median
 from typing import Sequence
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import Session
 
 from codejudge.core.db import get_db
 from codejudge.core.enums import SubmissionStatus, Verdict
-from codejudge.core.models import Batch, RunResult, Submission, User
+from codejudge.core.models import Batch, Problem, RunResult, Submission, User
 
 from ..deps import get_current_user
 
@@ -86,6 +86,7 @@ def _pass_at_k(samples: int, correct: int, k: int) -> float:
 
 @router.get("/models")
 def compare_models(
+    dataset: str | None = Query(default=None, max_length=32),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> list[dict[str, object]]:
@@ -93,12 +94,15 @@ def compare_models(
 
     Only COMPLETED submissions count, so cancelled work and infrastructure errors never
     lower a model's score. pass@k averages over problems with at least k samples.
+    Pass ``dataset`` to compare on one benchmark; scores across benchmarks do not mix.
     """
-    graded = (
+    graded: tuple[ColumnElement[bool], ...] = (
         Submission.user_id == user.id,
         Submission.model_name.isnot(None),
         Submission.status == SubmissionStatus.COMPLETED.value,
     )
+    if dataset is not None:
+        graded += (Submission.problem_id.in_(select(Problem.id).where(Problem.dataset == dataset)),)
     verdicts: dict[str, Counter[str]] = defaultdict(Counter)
     problems: dict[str, dict[int, Counter[str]]] = defaultdict(lambda: defaultdict(Counter))
     for model_name, problem_id, verdict, count in (

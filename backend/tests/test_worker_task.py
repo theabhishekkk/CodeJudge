@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -104,6 +105,7 @@ def test_submission_task_grades_and_upserts_run_results(
         assert submission.status == "COMPLETED"
         assert submission.verdict == "AC"
         assert submission.started_at is not None
+        assert submission.attempts == 1
         assert db.query(RunResult).filter_by(submission_id=submission_id).count() == 1
         result = db.query(RunResult).filter_by(submission_id=submission_id).one()
         task_values = {
@@ -205,7 +207,41 @@ def test_sweeper_republishes_stale_work_marks_lost_workers_and_finalizes_batches
             language_id="python3",
             source_code="print(1)",
             status=SubmissionStatus.RUNNING.value,
-            started_at=now - timedelta(minutes=11),
+            started_at=now - timedelta(seconds=91),
+            attempts=3,
+        )
+        retryable = Submission(
+            id=str(uuid4()),
+            user_id=user.id,
+            problem_id=problem.id,
+            batch_id=active_batch.id,
+            language_id="python3",
+            source_code="print(1)",
+            status=SubmissionStatus.RUNNING.value,
+            started_at=now - timedelta(seconds=91),
+            attempts=1,
+        )
+        recently_started = Submission(
+            id=str(uuid4()),
+            user_id=user.id,
+            problem_id=problem.id,
+            batch_id=active_batch.id,
+            language_id="python3",
+            source_code="print(1)",
+            status=SubmissionStatus.RUNNING.value,
+            started_at=now - timedelta(seconds=30),
+            attempts=1,
+        )
+        cancelled_running = Submission(
+            id=str(uuid4()),
+            user_id=user.id,
+            problem_id=problem.id,
+            batch_id=cancelled_batch.id,
+            language_id="python3",
+            source_code="print(1)",
+            status=SubmissionStatus.RUNNING.value,
+            started_at=now - timedelta(seconds=91),
+            attempts=1,
         )
         single_pending = Submission(
             id=str(uuid4()),
@@ -225,7 +261,12 @@ def test_sweeper_republishes_stale_work_marks_lost_workers_and_finalizes_batches
             source_code="print(1)",
             status=SubmissionStatus.CANCELLED.value,
         )
-        db.add_all([batch_pending, lost_running, single_pending, cancelled_item])
+        db.add_all(
+            [
+                batch_pending, lost_running, retryable, recently_started,
+                cancelled_running, single_pending, cancelled_item,
+            ]
+        )
         db.commit()
         active_batch_id = active_batch.id
         cancelled_batch_id = cancelled_batch.id
@@ -233,14 +274,18 @@ def test_sweeper_republishes_stale_work_marks_lost_workers_and_finalizes_batches
 
     result = tasks.sweep_submissions.run()
 
-    assert result == {"status": "completed", "republished": 2, "failed": 1, "finalized": 1}
-    assert {item["task_id"] for item in published} == {batch_pending.id, single_pending.id}
+    assert result == {"status": "completed", "republished": 3, "requeued": 1, "failed": 2, "finalized": 1}
+    assert {item["task_id"] for item in published} == {batch_pending.id, single_pending.id, retryable.id}
     assert {item["priority"] for item in published} == {1, 5}
     with test_session_factory() as db:
         lost = db.get(Submission, lost_running_id)
         assert lost is not None
         assert lost.status == SubmissionStatus.ERROR.value
         assert "Worker lost" in (lost.detail or "")
+        assert db.get(Submission, retryable.id).status == SubmissionStatus.PENDING.value
+        assert db.get(Submission, recently_started.id).status == SubmissionStatus.RUNNING.value
+        # Retrying would undo the user's cancellation.
+        assert db.get(Submission, cancelled_running.id).status == SubmissionStatus.ERROR.value
         assert db.get(Batch, active_batch_id).status == "RUNNING"
         finished_batch = db.get(Batch, cancelled_batch_id)
         assert finished_batch is not None
@@ -311,3 +356,62 @@ def test_compile_failure_is_reported_and_last_submission_closes_the_batch(
 def test_runtime_stderr_is_only_shown_for_public_tests() -> None:
     assert tasks._failure_detail("RE", "Traceback", is_hidden=False) == "runtime error: Traceback"
     assert tasks._failure_detail("RE", "leaked hidden input", is_hidden=True) == "runtime error"
+
+
+def test_function_problems_run_the_harness_with_a_fresh_token(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine, expire_on_commit=False)
+
+    class Fake:
+        def set(self, *_: object, **__: object) -> bool:
+            return True
+
+        def eval(self, *_: object) -> int:
+            return 1
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(tasks, "SessionLocal", sessions)
+    monkeypatch.setattr(tasks.settings, "SANDBOX_WORKDIR", str(tmp_path))
+    monkeypatch.setattr(tasks.redis.Redis, "from_url", lambda *_args, **_kwargs: Fake())
+    monkeypatch.setattr(tasks.docker, "from_env", Fake)
+    cases: list[dict[str, str]] = []
+
+    def run_sandbox(**kwargs: object) -> dict[str, object]:
+        code_dir = Path(str(kwargs["code_path"]))
+        assert (code_dir / "solution.py").read_text(encoding="utf-8") == "def f(): return 1"
+        assert "solution.py" in (code_dir / "main.py").read_text(encoding="utf-8")
+        cases.append(json.loads(str(kwargs["input_text"])))
+        return {
+            "exit_code": 0, "oom_killed": False, "outer_watchdog": False, "timed_out": False,
+            "missing_meta": False, "stderr": "", "wall_ms": 1, "cpu_ms": 1, "memory_kb": 1,
+            "concurrent_containers": 1,
+            "actual_output": cases[-1]["token"] if len(cases) == 1 else cases[0]["token"],
+        }
+
+    monkeypatch.setattr(tasks, "run_sandbox_command", run_sandbox)
+    with sessions() as db:
+        user = User(email="function@example.com", password_hash="hash")
+        problem = Problem(title="f", statement="def f():", entry_point="f")
+        db.add_all([user, problem])
+        db.flush()
+        db.add(Case(problem_id=problem.id, ordinal=1, input="assert f() == 1", expected_output=""))
+        submissions = [
+            Submission(user_id=user.id, problem_id=problem.id, language_id="python3", source_code="def f(): return 1")
+            for _ in range(2)
+        ]
+        db.add_all(submissions)
+        db.commit()
+        ids = [item.id for item in submissions]
+
+    # The second run replays the first run's token, which must not be accepted.
+    assert [tasks.evaluate_submission.run(submission_id) for submission_id in ids] == ["AC", "WA"]
+    assert cases[0]["test"] == "assert f() == 1"
+    assert cases[0]["token"] != cases[1]["token"]
+    engine.dispose()

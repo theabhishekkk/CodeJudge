@@ -380,3 +380,40 @@ def test_model_comparison_ranks_models_and_ignores_ungraded_work() -> None:
     assert models[1]["pass_at"] == {"1": pytest.approx(25.0), "5": None, "10": None}
     assert models[1]["verdicts"] == {"AC": 1, "CE": 3}
     assert client.get("/api/stats/models", headers=_register("nobody@example.com")).json() == []
+
+
+def test_benchmark_tasks_are_separate_from_the_practice_catalog() -> None:
+    headers = _register("benchmark-user@example.com")
+    with Session(engine) as db:
+        user = db.query(User).filter_by(email="benchmark-user@example.com").one()
+        task = Problem(
+            title="T/0 f", statement="def f(): ...", dataset="testset", external_id="T/0", entry_point="f"
+        )
+        practice = Problem(title="Practice", statement="Practice")
+        db.add_all([task, practice])
+        db.flush()
+        db.add_all(
+            Submission(
+                user_id=user.id, problem_id=problem_id, source_code="x", model_name="m",
+                status="COMPLETED", verdict=verdict,
+            )
+            for problem_id, verdict in ((task.id, "AC"), (practice.id, "WA"))
+        )
+        db.commit()
+        task_id = task.id
+
+    listed = client.get("/api/problems", headers=headers).json()
+    [benchmark] = client.get("/api/problems?dataset=testset", headers=headers).json()
+    assert task_id not in {row["id"] for row in listed}
+    assert (benchmark["external_id"], benchmark["entry_point"]) == ("T/0", "f")
+    assert client.get(f"/api/problems/{task_id}", headers=headers).json()["entry_point"] == "f"
+
+    [overall] = client.get("/api/stats/models", headers=headers).json()
+    [on_benchmark] = client.get("/api/stats/models?dataset=testset", headers=headers).json()
+    assert (overall["total"], on_benchmark["total"], on_benchmark["pass_rate"]) == (2, 1, 100.0)
+
+    payload = {"problem_id": task_id, "language_id": "cpp17", "source_code": "int main(){}"}
+    assert client.post("/api/submissions", headers=headers, json=payload).status_code == 422
+    response = client.post("/api/batches", headers=headers, json={"items": [payload]})
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["field"] == "language_id"

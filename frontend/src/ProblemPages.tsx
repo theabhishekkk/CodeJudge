@@ -217,6 +217,11 @@ export function ProblemPage() {
   return <Workspace id={id} key={id} />;
 }
 
+/** HumanEval statements are Python source; MBPP statements are prose. */
+function functionStarter(problem: Problem) {
+  return problem.dataset === 'humaneval' ? problem.statement : `def ${problem.entry_point}():\n    pass\n`;
+}
+
 function Workspace({ id }: { id: string }) {
   const { showNotice } = useNotice();
   const [searchParams] = useSearchParams();
@@ -233,7 +238,15 @@ function Workspace({ id }: { id: string }) {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    api.getProblem(id).then(setProblem).catch((cause: unknown) => setError(errorMessage(cause)));
+    api.getProblem(id).then((loaded) => {
+      if (loaded.entry_point) {
+        // Benchmark tasks are Python only and start from the function's signature.
+        const saved = localStorage.getItem(`codejudge.draft.${id}.python3`);
+        setLanguage('python3');
+        setSource(saved ?? functionStarter(loaded));
+      }
+      setProblem(loaded);
+    }).catch((cause: unknown) => setError(errorMessage(cause)));
     api.getProblems().then(setProblems).catch(() => undefined);
   }, [id]);
 
@@ -258,7 +271,8 @@ function Workspace({ id }: { id: string }) {
   }
 
   function resetSource() {
-    if (window.confirm('Replace your code with the starter code?')) changeSource(getLanguage(language).starter);
+    const starter = problem?.entry_point ? functionStarter(problem) : getLanguage(language).starter;
+    if (window.confirm('Replace your code with the starter code?')) changeSource(starter);
   }
 
   async function submitSolution() {
@@ -324,13 +338,13 @@ function Workspace({ id }: { id: string }) {
         <section className="card editor-card" aria-label="Code editor">
           <div className="editor-toolbar">
             <select value={language} onChange={(event) => changeLanguage(event.target.value as LanguageId)} aria-label="Programming language">
-              {LANGUAGES.map((item) => <option value={item.id} key={item.id}>{item.label}</option>)}
+              {LANGUAGES.filter((item) => !problem.entry_point || item.id === 'python3').map((item) => <option value={item.id} key={item.id}>{item.label}</option>)}
             </select>
             <button className="text-button" onClick={resetSource}>Reset code</button>
           </div>
           <CodeEditor value={source} language={language} label="Solution source code" onChange={changeSource} onSubmit={() => void submitSolution()} />
           <div className="editor-footer">
-            {error ? <p className="inline-error" role="alert">{error}</p> : <span className="editor-hint">Read from standard input, print to standard output</span>}
+            {error ? <p className="inline-error" role="alert">{error}</p> : <span className="editor-hint">{problem.entry_point ? `Define ${problem.entry_point}(); the tests call it` : 'Read from standard input, print to standard output'}</span>}
             <button className="button button-primary" onClick={() => void submitSolution()} disabled={submitting} title="Ctrl+Enter">
               {submitting ? 'Submitting…' : 'Submit solution'}
             </button>

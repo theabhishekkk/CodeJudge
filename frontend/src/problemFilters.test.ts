@@ -5,7 +5,8 @@ import { filterProblems, parseStatement, progressByDifficulty } from './problemF
 function problem(id: number, overrides: Partial<ProblemSummary>): ProblemSummary {
   return {
     id, title: `Problem ${id}`, statement: '', time_limit_ms: 1000, memory_limit_mb: 128,
-    difficulty: 'easy', topic: 'Math', progress: null, ...overrides,
+    difficulty: 'easy', topic: 'Math', progress: null,
+    dataset: null, external_id: null, entry_point: null, ...overrides,
   };
 }
 

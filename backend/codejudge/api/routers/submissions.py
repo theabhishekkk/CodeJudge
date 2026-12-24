@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from codejudge.core.config import get_settings
 from codejudge.core.db import get_db
-from codejudge.core.enums import SubmissionStatus
+from codejudge.core.enums import Language, SubmissionStatus
 from codejudge.core.models import Problem, RunResult, Submission, TestCase, User
 from codejudge.worker.celery_app import celery_app
 
@@ -30,6 +30,10 @@ def create_submission(payload: SubmissionCreateRequest, db: Session = Depends(ge
     problem = db.query(Problem).filter(Problem.id == payload.problem_id).first()
     if problem is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Problem not found")
+    if problem.entry_point and payload.language_id != Language.PYTHON3.value:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="This problem supports Python only"
+        )
     if not payload.source_code:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Invalid source code")
     try:

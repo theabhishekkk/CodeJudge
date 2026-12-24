@@ -26,6 +26,10 @@ export interface Problem {
   memory_limit_mb: number;
   difficulty: Difficulty;
   topic: string;
+  dataset: string | null;
+  external_id: string | null;
+  /** Set when tests are assertions on this Python function. */
+  entry_point: string | null;
   sample_tests: SampleTest[];
 }
 
@@ -297,7 +301,8 @@ export const api = {
   getSubmission: (id: string) => request<Submission>(`/submissions/${encodeURIComponent(id)}`),
   getSubmissions: () => request<SubmissionSummary[]>('/submissions?limit=100'),
   getStats: () => request<StatsSummary>('/stats/summary'),
-  getModelStats: () => request<ModelStats[]>('/stats/models'),
+  getModelStats: (dataset = '') =>
+    request<ModelStats[]>(`/stats/models${dataset ? `?dataset=${encodeURIComponent(dataset)}` : ''}`),
   createBatch: (payload: { name?: string; model_name?: string; repeats: number; items: BatchDraftItem[] }) =>
     request<BatchCreateResponse>('/batches', { method: 'POST', body: JSON.stringify(payload) }),
   getBatches: (limit = 50, offset = 0) =>

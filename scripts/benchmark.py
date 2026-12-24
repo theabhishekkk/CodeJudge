@@ -8,7 +8,14 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from batch_client import ApiClient, batch_chunks, login_from_environment, poll_batches, read_items
+from batch_client import (
+    ApiClient,
+    batch_chunks,
+    login_from_environment,
+    poll_batches,
+    read_benchmark_items,
+    read_items,
+)
 
 
 def _arguments() -> argparse.Namespace:
@@ -21,6 +28,10 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--email", default=os.environ.get("CODEJUDGE_EMAIL"))
     parser.add_argument("--password", default=os.environ.get("CODEJUDGE_PASSWORD"))
     parser.add_argument("--input", type=Path, required=True, help="Input .jsonl, .json, or .csv file")
+    parser.add_argument(
+        "--dataset",
+        help="Grade model samples (JSONL with task_id and completion) on humaneval or mbpp",
+    )
     parser.add_argument("--batch-name", default="Benchmark")
     parser.add_argument("--model-name")
     parser.add_argument("--repeats", type=int, choices=range(1, 11), default=1)
@@ -86,9 +97,12 @@ def _write_exports(client: ApiClient, batch_ids: list[str], output_path: Path) -
 def run() -> int:
     args = _arguments()
     try:
-        items = read_items(args.input)
         client = ApiClient(args.api)
         login_from_environment(client, args.email, args.password)
+        if args.dataset:
+            items = read_benchmark_items(client, args.input, args.dataset)
+        else:
+            items = read_items(args.input)
         print(f"Loaded {len(items)} input samples")
         batch_ids = _create_batches(
             client,

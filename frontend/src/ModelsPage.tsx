@@ -4,19 +4,32 @@ import { api, type ModelStats } from './api';
 
 const VERDICT_ORDER = ['AC', 'WA', 'CE', 'RE', 'TLE', 'MLE'];
 
+const DATASETS = [
+  { id: '', label: 'All problems' },
+  { id: 'humaneval', label: 'HumanEval' },
+  { id: 'mbpp', label: 'MBPP (sanitized)' },
+];
+
 function percent(value: number | null) {
   return value == null ? '—' : `${value.toFixed(1)}%`;
 }
 
 export function ModelsPage() {
   const [models, setModels] = useState<ModelStats[] | null>(null);
+  const [dataset, setDataset] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
-    api.getModelStats()
-      .then(setModels)
-      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Could not load models.'));
-  }, []);
+    let current = true;
+    setModels(null);
+    setError('');
+    api.getModelStats(dataset)
+      .then((rows) => { if (current) setModels(rows); })
+      .catch((cause: unknown) => {
+        if (current) setError(cause instanceof Error ? cause.message : 'Could not load models.');
+      });
+    return () => { current = false; };
+  }, [dataset]);
 
   return (
     <>
@@ -25,11 +38,16 @@ export function ModelsPage() {
         Every graded submission that has a model name, ranked by pass rate. pass@k is the chance that at least one
         of k samples solves a problem, averaged over problems with at least k samples.
       </p>
+      <div className="editor-toolbar">
+        <select value={dataset} onChange={(event) => setDataset(event.target.value)} aria-label="Benchmark">
+          {DATASETS.map((item) => <option value={item.id} key={item.id}>{item.label}</option>)}
+        </select>
+      </div>
       {error ? <div className="empty-state" role="alert">{error}</div> : models === null ? (
         <div className="loading" role="status">Loading models…</div>
       ) : models.length === 0 ? (
         <div className="empty-state">
-          <p>No graded model runs yet. Set a model name when you run a batch.</p>
+          <p>No graded model runs here yet. Set a model name when you run a batch.</p>
           <Link className="button button-primary" to="/batch">Run a batch</Link>
         </div>
       ) : (

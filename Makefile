@@ -8,7 +8,7 @@ LOADTEST_ARGS ?=
 WORKER_POOL_FLAG = $(if $(CELERY_POOL),$(CELERY_POOL),--pool=$(WORKER_POOL))
 WORKER_CONCURRENCY_FLAG = $(if $(WORKER_CONCURRENCY),--concurrency=$(WORKER_CONCURRENCY),)
 
-.PHONY: start up down migrate seed images worker test test-docker lint bench metrics loadtest frontend smoke
+.PHONY: start up down migrate seed images worker test test-docker lint bench metrics loadtest frontend smoke benchmarks
 
 # Everything needed to grade submissions, using Docker only. Safe to rerun.
 start:
@@ -31,6 +31,10 @@ migrate:
 
 seed:
 	@docker compose exec -T api python scripts/seed.py
+
+# Import HumanEval and MBPP so model output can be graded on them.
+benchmarks:
+	@docker compose exec -T api python scripts/import_benchmarks.py
 
 images:
 	@bash scripts/build_images.sh

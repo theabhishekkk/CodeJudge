@@ -49,6 +49,7 @@ CSV_COLUMNS = (
     "wall_ms",
     "cpu_ms",
     "memory_kb",
+    "attempts",
     "queued_at",
     "started_at",
     "finished_at",
@@ -132,18 +133,28 @@ def _validate_items(payload: BatchCreateRequest, db: Session) -> tuple[list[dict
         normalized.append(item)
 
     if problem_ids:
-        existing_ids = {
-            problem_id
-            for (problem_id,) in db.query(Problem.id).filter(Problem.id.in_(problem_ids)).all()
+        entry_points = {
+            problem_id: entry_point
+            for problem_id, entry_point in db.query(Problem.id, Problem.entry_point).filter(
+                Problem.id.in_(problem_ids)
+            )
         }
         for item in normalized:
             problem_id = item.get("problem_id")
-            if problem_id is not None and problem_id not in existing_ids:
+            if problem_id is not None and problem_id not in entry_points:
                 errors.append(
                     {
                         "index": item["index"],
                         "field": "problem_id",
                         "message": "Problem not found",
+                    }
+                )
+            elif entry_points.get(problem_id) and item.get("language_id", "python3") != "python3":
+                errors.append(
+                    {
+                        "index": item["index"],
+                        "field": "language_id",
+                        "message": "This problem supports Python only",
                     }
                 )
 
@@ -578,6 +589,7 @@ def export_batch_csv(
             "wall_ms": wall_ms,
             "cpu_ms": cpu_ms,
             "memory_kb": memory_kb,
+            "attempts": submission.attempts,
             "queued_at": submission.queued_at.isoformat() if submission.queued_at else None,
             "started_at": submission.started_at.isoformat() if submission.started_at else None,
             "finished_at": submission.finished_at.isoformat() if submission.finished_at else None,

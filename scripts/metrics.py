@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import csv
 import math
+import random
 import statistics
 import sys
 from collections import Counter, defaultdict
@@ -13,6 +14,7 @@ from typing import Any
 
 VERDICTS = ("AC", "WA", "RE", "TLE", "MLE", "CE", "ERROR", "CANCELLED")
 PASS_K_VALUES = (1, 5, 10)
+BOOTSTRAP_RESAMPLES = 2000
 
 
 def pass_at_k(sample_count: int, correct_count: int, k: int) -> float:
@@ -25,6 +27,20 @@ def pass_at_k(sample_count: int, correct_count: int, k: int) -> float:
     if sample_count - correct_count < k:
         return 1.0
     return 1.0 - math.comb(sample_count - correct_count, k) / math.comb(sample_count, k)
+
+
+def bootstrap_interval(scores: list[float], *, seed: int = 0) -> tuple[float, float]:
+    """95% percentile bootstrap interval of the mean, resampling problems.
+
+    Problems, not samples, are the independent units: samples of one problem are correlated.
+    """
+    if not scores:
+        raise ValueError("At least one score is required")
+    generator = random.Random(seed)
+    means = sorted(
+        statistics.fmean(generator.choices(scores, k=len(scores))) for _ in range(BOOTSTRAP_RESAMPLES)
+    )
+    return means[int(0.025 * len(means))], means[int(0.975 * len(means)) - 1]
 
 
 def _percentile(values: list[float], percentile: float) -> float | None:
@@ -77,7 +93,10 @@ def _model_metrics(model_name: str, rows: list[dict[str, str]]) -> dict[str, Any
             finish_times.append(finished_at)
 
     problem_samples: dict[str, list[dict[str, str]]] = defaultdict(list)
+    # Infrastructure errors and cancelled work say nothing about the model.
     for row in rows:
+        if (row.get("status") or "COMPLETED").upper() != "COMPLETED":
+            continue
         problem_samples[row.get("problem_id") or "unknown"].append(row)
     pass_metrics: dict[str, float | None] = {}
     for k in PASS_K_VALUES:
@@ -86,7 +105,10 @@ def _model_metrics(model_name: str, rows: list[dict[str, str]]) -> dict[str, Any
             if len(problem_rows) >= k:
                 correct = sum((row.get("verdict") or "").upper() == "AC" for row in problem_rows)
                 values.append(pass_at_k(len(problem_rows), correct, k))
+        low, high = bootstrap_interval(values) if values else (None, None)
         pass_metrics[f"pass_at_{k}"] = statistics.mean(values) if values else None
+        pass_metrics[f"pass_at_{k}_low"] = low
+        pass_metrics[f"pass_at_{k}_high"] = high
 
     duration_minutes = None
     if start_times and finish_times:

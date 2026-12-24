@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -460,6 +461,7 @@ def test_sweeper_recovers_work_and_removes_orphan_after_worker_kill(
                 source_code="print(1)",
                 status=SubmissionStatus.RUNNING.value,
                 started_at=datetime.now(timezone.utc) - timedelta(minutes=11),
+                attempts=tasks.settings.SUBMISSION_MAX_ATTEMPTS,
             )
             db.add(submission)
             db.commit()
@@ -489,3 +491,51 @@ def test_sweeper_recovers_work_and_removes_orphan_after_worker_kill(
         except DockerException:
             pass
         engine.dispose()
+
+
+HARNESS_CASES = [
+    ("def f(x):\n    print('noise')\n    return x + 1", "AC"),
+    ("def f(x):\n    return x", "WA"),
+    ("def f(x) return x", "RE"),
+    ("import os\ndef f(x):\n    os._exit(0)", "WA"),
+    ("def f(x):\n    while True: pass", "TLE"),
+]
+
+
+@pytest.mark.docker
+@pytest.mark.parametrize(("source", "expected"), HARNESS_CASES)
+def test_function_harness_in_the_real_sandbox(
+    docker_client: docker.DockerClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    source: str,
+    expected: str,
+) -> None:
+    monkeypatch.setattr(sandbox.container_semaphore, "acquire", _unlimited_slots)
+    tmp_path.chmod(0o755)
+    code_dir = tmp_path / "code"
+    code_dir.mkdir()
+    (code_dir / "main.py").write_text(tasks.FUNCTION_HARNESS.read_text(encoding="utf-8"), encoding="utf-8")
+    (code_dir / "solution.py").write_text(source, encoding="utf-8")
+    result = sandbox.run_sandbox_command(
+        language="python3",
+        code_path=str(code_dir),
+        input_text=json.dumps({"test": "assert f(1) == 2", "token": "TOKEN"}),
+        time_limit_ms=1000,
+        memory_limit_mb=256,
+        workdir=str(tmp_path),
+        test_case_id=1,
+        submission_id=str(uuid4()),
+        docker_client=docker_client,
+        redis_client=cast(redis.Redis, object()),
+    )
+    verdict = tasks.classify_verdict(
+        oom_killed=result["oom_killed"],
+        timed_out=result["timed_out"],
+        exit_code=result["exit_code"],
+        missing_meta=result["missing_meta"],
+        actual_output=result["actual_output"],
+        expected_output="TOKEN",
+    )
+
+    assert verdict == expected, result

@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     MAX_ACTIVE_SUBMISSIONS_PER_USER: int = 1000
     BATCH_REQUEST_MAX_BYTES: int = 20 * 1024 * 1024
     BATCH_STALE_PENDING_SECONDS: int = 120
+    # Must exceed the 60-second worker lease, or live work would be graded twice.
+    WORKER_LOST_SECONDS: int = Field(default=90, ge=70)
+    SUBMISSION_MAX_ATTEMPTS: int = Field(default=3, ge=1, le=10)
     AI_ENABLED: bool = False
     AI_OLLAMA_URL: str = "http://ollama:11434"
     AI_OLLAMA_MODEL: str = "qwen2.5-coder:3b"

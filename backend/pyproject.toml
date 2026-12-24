@@ -32,6 +32,7 @@ packages = [
   "codejudge",
   "codejudge.api",
   "codejudge.api.routers",
+  "codejudge.bench",
   "codejudge.core",
   "codejudge.worker",
   "codejudge.worker.runner",

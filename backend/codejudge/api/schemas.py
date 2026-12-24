@@ -138,6 +138,9 @@ class ProblemOut(BaseModel):
     memory_limit_mb: int
     difficulty: str
     topic: str
+    dataset: Optional[str] = None
+    external_id: Optional[str] = None
+    entry_point: Optional[str] = None
     progress: Optional[Literal["solved", "attempted"]] = None
     model_config = ConfigDict(from_attributes=True)
 

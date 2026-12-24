@@ -3,11 +3,16 @@ from __future__ import annotations
 import csv
 import json
 import os
+import sys
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any, Iterator
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+
+from codejudge.bench.datasets import assemble_solution  # noqa: E402
 
 
 DEFAULT_MAX_ITEMS = 500
@@ -121,6 +126,41 @@ def read_items(path: Path) -> list[dict[str, Any]]:
         items.append(item)
     if not items:
         raise ValueError("Input file contains no submissions")
+    return items
+
+
+def read_benchmark_items(client: ApiClient, path: Path, dataset: str) -> list[dict[str, Any]]:
+    """Read model samples in the HumanEval format: JSONL with ``task_id`` and ``completion``."""
+    problems = {item["external_id"]: item for item in client.request(f"/problems?dataset={dataset}")}
+    if not problems:
+        raise ValueError(f"{dataset} is not imported; run `make benchmarks` first")
+    items: list[dict[str, Any]] = []
+    counts: dict[str, int] = {}
+    for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        task_id = str(row["task_id"])
+        if task_id not in problems:
+            raise ValueError(f"{path}:{line_number}: unknown {dataset} task {task_id}")
+        problem = problems[task_id]
+        index = row.get("sample_index", counts.get(task_id, 0))
+        counts[task_id] = counts.get(task_id, 0) + 1
+        source = assemble_solution(problem["statement"], problem["entry_point"], row["completion"])
+        items.append(
+            {
+                "problem_id": problem["id"],
+                "language_id": "python3",
+                # Text the database cannot store is not valid Python either; an empty reply still counts.
+                "source_code": source.replace("\x00", "").encode("utf-8", "replace").decode("utf-8") or "\n",
+                "sample_id": f"{task_id}#{index}",
+            }
+        )
+    if not items:
+        raise ValueError(f"{path} contains no samples")
+    missing = len(problems) - len(counts)
+    if missing:
+        print(f"Warning: {missing} of {len(problems)} {dataset} tasks have no sample", file=sys.stderr)
     return items
 
 
